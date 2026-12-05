@@ -1,0 +1,83 @@
+//`default_nettype none
+// k325t_x16_top.v -- board top 2: the X16-compatible machine on the QMTech XC7K325T CM4 carrier with
+// a Radxa CM3 (x16_board.v + MMCM + HDMI + ICAPE2).  Clocks from one MMCM (VCO 1000 MHz):
+//   CLKOUT0 /62.5 = 16 MHz (CPU side), CLKOUT1 /4 = 250 MHz (TMDS), CLKOUT2 /40 = 25 MHz (VERA,
+//   pixel, audio), CLKOUT4 /10 = 100 MHz (SD emulator, bridge SD side).  Top 3: the bridge front end
+//   runs at 162.5 MHz from a second MMCM fed by the 100 MHz clock (100 x 8.125 = VCO 812.5, /5),
+//   near the MEGA65's 162 MHz; until top 2 it was CLKOUT3 /6 = 166.67 MHz with 0.082 ns slack.
+//   SW3 resets the machine only; the MMCM locks reset everything.
+//   The module's picture: BT.656 on bt_clk / bt_d (Radxa CM3 pins as the MEGA65 top) -> linux_fb_x16.
+module k325t_x16_top (
+    input  wire       clk_in,
+    input  wire       reset_button,
+    output wire [2:0] led,
+    output wire [2:0] tmds_data_p,
+    output wire [2:0] tmds_data_n,
+    output wire       tmds_clk_p,
+    output wire       tmds_clk_n,
+    input  wire       rk_sck,
+    input  wire       rk_cs_n,
+    input  wire       rk_mosi,
+    output wire       rk_miso,
+    input  wire       bt_clk,
+    input  wire [7:0] bt_d);                 // BT.656 data (Radxa CM3 VOP_BT656_M1)
+
+    wire clk_fb, clk_fb_b, c16_u, c250_u, c25_u, cbr_u, c100_u, locked;
+    wire clk16, clk250, clk25, clkbr, clk100;
+    MMCME2_BASE #(
+        .BANDWIDTH("OPTIMIZED"), .CLKIN1_PERIOD(20.0), .DIVCLK_DIVIDE(1), .CLKFBOUT_MULT_F(20.0),
+        .CLKOUT0_DIVIDE_F(62.5), .CLKOUT1_DIVIDE(4), .CLKOUT2_DIVIDE(40), .CLKOUT3_DIVIDE(6),
+        .CLKOUT4_DIVIDE(10)
+    ) mmcm (
+        .CLKIN1(clk_in), .CLKFBIN(clk_fb_b), .CLKFBOUT(clk_fb), .CLKFBOUTB(),
+        .CLKOUT0(c16_u), .CLKOUT0B(), .CLKOUT1(c250_u), .CLKOUT1B(), .CLKOUT2(c25_u), .CLKOUT2B(),
+        .CLKOUT3(), .CLKOUT3B(), .CLKOUT4(c100_u), .CLKOUT5(), .CLKOUT6(),
+        .LOCKED(locked), .PWRDWN(1'b0), .RST(1'b0));
+    BUFG b_fb  (.I(clk_fb), .O(clk_fb_b));
+    BUFG b_16  (.I(c16_u),  .O(clk16));
+    BUFG b_250 (.I(c250_u), .O(clk250));
+    BUFG b_25  (.I(c25_u),  .O(clk25));
+    BUFG b_100 (.I(c100_u), .O(clk100));
+
+    wire clk_fb2, clk_fb2_b, locked2;
+    MMCME2_BASE #(
+        .BANDWIDTH("OPTIMIZED"), .CLKIN1_PERIOD(10.0), .DIVCLK_DIVIDE(1), .CLKFBOUT_MULT_F(8.125),
+        .CLKOUT0_DIVIDE_F(5.0)
+    ) mmcm_br (
+        .CLKIN1(clk100), .CLKFBIN(clk_fb2_b), .CLKFBOUT(clk_fb2), .CLKFBOUTB(),
+        .CLKOUT0(cbr_u), .CLKOUT0B(), .CLKOUT1(), .CLKOUT1B(), .CLKOUT2(), .CLKOUT2B(),
+        .CLKOUT3(), .CLKOUT3B(), .CLKOUT4(), .CLKOUT5(), .CLKOUT6(),
+        .LOCKED(locked2), .PWRDWN(1'b0), .RST(!locked));
+    BUFG b_fb2 (.I(clk_fb2), .O(clk_fb2_b));
+    BUFG b_br  (.I(cbr_u),  .O(clkbr));
+    wire bt_clk_b;
+    BUFG btclk_bufg (.I(bt_clk), .O(bt_clk_b));
+
+    wire [7:0]  r, g, b;
+    wire        hs, vs, de, pcm_clken, pcm_acr, rst25, iprog_toggle, mreset, active;
+    wire [15:0] pcm_l, pcm_r;
+    wire [31:0] iprog_addr;
+
+    x16_board board (
+        .clk16(clk16), .clk25(clk25), .clk100(clk100), .clkbr(clkbr), .rst_async(!locked || !locked2),
+        .sw_reset(!reset_button),
+        .rk_sck(rk_sck), .rk_cs_n(rk_cs_n), .rk_mosi(rk_mosi), .rk_miso(rk_miso),
+        .bt_clk(bt_clk_b), .bt_d(bt_d),
+        .hdmi_r(r), .hdmi_g(g), .hdmi_b(b), .hdmi_hs(hs), .hdmi_vs(vs), .hdmi_de(de),
+        .pcm_clken(pcm_clken), .pcm_l(pcm_l), .pcm_r(pcm_r), .pcm_acr(pcm_acr), .rst25_out(rst25),
+        .iprog_toggle(iprog_toggle), .iprog_addr(iprog_addr), .machine_reset_out(mreset),
+        .bridge_active(active),
+        .dbg_sync(), .dbg_ce(), .dbg_addr(), .dbg_rom_bank());
+
+    hdmi_out_m1 hdmi (
+        .clk25(clk25), .clk250(clk250), .rst(rst25),
+        .vga_r(r), .vga_g(g), .vga_b(b), .vga_hs(hs), .vga_vs(vs), .vga_de(de),
+        .pcm_clken(pcm_clken), .pcm_l(pcm_l), .pcm_r(pcm_r), .pcm_acr(pcm_acr),
+        .tmds_data_p(tmds_data_p), .tmds_data_n(tmds_data_n), .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n));
+
+    rk_iprog iprog (.clk(clk25), .iprog_toggle(iprog_toggle), .iprog_addr(iprog_addr));
+
+    reg [24:0] heartbeat = 25'd0;
+    always @(posedge clk25) heartbeat <= heartbeat + 25'd1;
+    assign led = {active, !mreset, heartbeat[24]};
+endmodule

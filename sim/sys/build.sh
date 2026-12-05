@@ -1,0 +1,29 @@
+#!/bin/bash
+# Build the x16_sys Verilator bench.  Output (never in git): $SYSIM/obj_<tag>/
+#   SYSIM   default sim/out/sysim
+#   ROM     required: the X16 ROM image (rom.bin, 256 KB, release R49), not included (converted to a hex file next to the build)
+#   TAG     build name (default "sys");  VIA_VHD  VIA source to convert (default the imported one)
+#   VDEFS   extra Verilator defines / -G parameters;  OPT_CFLAGS (default -O2), MAKE_OPTS (e.g. OPT_FAST=-O3)
+set -e
+HERE=$(cd "$(dirname "$0")" && pwd); ROOT=$(cd "$HERE/../.." && pwd)
+SYSIM=${SYSIM:-$ROOT/sim/out/sysim}
+ROM=${ROM:?set ROM to the X16 ROM image (rom.bin, R49; not included)}
+TAG=${TAG:-sys}
+VIA_VHD=${VIA_VHD:-$ROOT/sys/third_party/via6522/iecdrv_via6522.vhd}
+OBJ=$SYSIM/obj_$TAG; GEN=$SYSIM/gen_$TAG
+mkdir -p "$OBJ" "$GEN"
+# VIA (VHDL) -> Verilog netlist for Verilator (Vivado takes the VHDL itself)
+( cd "$GEN" && rm -f *.cf && ghdl -a --std=08 -fsynopsys "$VIA_VHD" && \
+  ghdl --synth --std=08 -fsynopsys --out=verilog iecdrv_via6522 > iecdrv_via6522.v 2> ghdl_synth.log )
+python3 -I "$HERE/tools/bin2hex.py" "$ROM" "$GEN/rom.hex"
+SRCS="$ROOT/sys/x16_sys.v $ROOT/sys/x16_vera_adapter.v $ROOT/sys/x16_ym.v $ROOT/sys/x16_audio_mix.v
+ $ROOT/sys/x16_i2c_slave.v $ROOT/sys/x16_smc.v $ROOT/sys/x16_rtc.v $GEN/iecdrv_via6522.v
+ $(ls $ROOT/cpu/kdyke65c02/*.v) $(find $ROOT/vera/rtl -name '*.v' | sort)
+ $ROOT/sys/third_party/ikaopm/IKAOPM.v $(ls $ROOT/sys/third_party/ikaopm/IKAOPM_modules/*.v)"
+nice -n 19 verilator --cc --exe -O3 --savable $VTHREADS --x-assign 0 --x-initial 0 -Wno-fatal -Wno-lint -Wno-style -Wno-TIMESCALEMOD \
+  --no-timing -DCMOS=1 -I"$ROOT/cpu/kdyke65c02" -I"$ROOT/vera/rtl" --top-module x16_sys \
+  -GROM_HEX="\"$GEN/rom.hex\"" $VDEFS --Mdir "$OBJ" "$HERE/public.vlt" $EXTRA_VLT $SRCS "$HERE/tb_sys.cpp" \
+  -CFLAGS "${OPT_CFLAGS:--O2} -I$HERE -I$OBJ $EXTRA_CFLAGS" > "$OBJ/verilate.log" 2>&1 || { tail -30 "$OBJ/verilate.log"; exit 1; }
+python3 -I "$HERE/tools/gen_access.py" "$OBJ/Vx16_sys___024root.h" > "$OBJ/vram_access.h"
+nice -n 19 make -s -C "$OBJ" -f Vx16_sys.mk -j 1 $MAKE_OPTS > "$OBJ/make.log" 2>&1 || { tail -30 "$OBJ/make.log"; exit 1; }
+echo "built $OBJ/Vx16_sys"

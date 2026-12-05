@@ -1,0 +1,26 @@
+# Never commit: ROM images, demo files, SD card images, bitstreams, build/sim output
+*.rom
+*.ROM
+rom*.bin
+*.BIN
+*.PRG
+*.prg
+*.X16
+*.ZSM
+*.img
+*.vhd.img
+*.bit
+*.bin
+*.mcs
+*.rbf
+*.dcp
+build/
+obj_*/
+sim/out/
+*.vcd
+*.fst
+*.ppm
+*.log
+__pycache__/
+k325t/build_run/
+k325t/build_run_*/

@@ -1,0 +1,12 @@
+`verilator_config
+// signals the bench reads directly (registers for the instruction log, VRAM for the text screen)
+public_flat_rd -module "cpu6502" -var "reg_a"
+public_flat_rd -module "cpu6502" -var "reg_x"
+public_flat_rd -module "cpu6502" -var "reg_y"
+public_flat_rd -module "cpu6502" -var "reg_s"
+public_flat_rd -module "cpu6502" -var "reg_p"
+public_flat_rd -module "cpu6502" -var "intg"
+public_flat_rd -module "main_ram" -var "mem"
+public_flat_rd -module "vera_top" -var "l1_map_baseaddr_r"
+public_flat_rd -module "x16_sys" -var "lowram"
+lint_off

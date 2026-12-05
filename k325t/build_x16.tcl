@@ -1,0 +1,41 @@
+# build_x16.tcl -- non-project Vivado build of board top 2 (the X16 machine).  argv: <repo root> <out prefix>
+set root  [lindex $argv 0]
+set out   [lindex $argv 1]
+set_param general.maxThreads [expr {[info exists ::env(VIVADO_THREADS)] ? $::env(VIVADO_THREADS) : 4}]
+set part xc7k325tffg676-1
+
+foreach f [lsort [glob $root/vera/rtl/*.v $root/vera/rtl/*/*.v]] { read_verilog $f }
+foreach f [lsort [glob $root/cpu/kdyke65c02/*.v]] { read_verilog $f }
+read_verilog [list $root/sys/x16_sys.v $root/sys/x16_vera_adapter.v $root/sys/x16_ym.v \
+    $root/sys/x16_audio_mix.v $root/sys/x16_i2c_slave.v $root/sys/x16_smc.v $root/sys/x16_rtc.v \
+    $root/sys/third_party/ikaopm/IKAOPM.v]
+foreach f [lsort [glob $root/sys/third_party/ikaopm/IKAOPM_modules/*.v]] { read_verilog $f }
+read_verilog [list $root/k325t/rtl/x16_board.v $root/k325t/rtl/x16_mailbox.v $root/k325t/rtl/audio_48k.v \
+    $root/k325t/rtl/linux_fb_x16.v $root/k325t/rtl/bt656_video.v $root/k325t/rtl/x16_limiter.v \
+    $root/k325t/rtl/k325t_x16_top.v]
+read_vhdl -vhdl2008 $root/sys/third_party/via6522/iecdrv_via6522.vhd
+read_vhdl [list $root/k325t/vhdl/types_pkg.vhdl $root/k325t/vhdl/hdmi_tx_encoder.vhdl \
+    $root/k325t/vhdl/vga_to_hdmi.vhdl $root/k325t/vhdl/serialiser_10to1_selectio.vhdl \
+    $root/k325t/vhdl/rk_bridge.vhdl $root/k325t/vhdl/rk_iprog.vhdl $root/k325t/vhdl/sd_emu.vhdl \
+    $root/k325t/rtl/rk_bridge_x16.vhdl $root/k325t/rtl/sd_emu_x16.vhdl $root/k325t/rtl/hdmi_out_m1.vhdl]
+read_xdc $root/k325t/xdc/k325t_x16_radxacm3.xdc
+
+synth_design -top k325t_x16_top -part $part -include_dirs [list $root/cpu/kdyke65c02 $root/vera/rtl] \
+    -verilog_define CMOS=1 {*}[expr {[info exists ::env(X16_SYS_PADS_NV)] ? {-verilog_define X16_SYS_PADS_NV=1} : {}}]
+report_utilization -file ${out}_util_synth.rpt
+# X16_IMPL=explore: Explore directives (more margin on the bridge clock, longer run)
+set expl [expr {[info exists ::env(X16_IMPL)] && $::env(X16_IMPL) eq "explore"}]
+opt_design {*}[expr {$expl ? {-directive Explore} : {}}]
+# X16_PLACE=<directive>: placer directive override (t3f: chosen per clkbr margin)
+set pdir [expr {[info exists ::env(X16_PLACE)] ? $::env(X16_PLACE) : ($expl ? "Explore" : "")}]
+place_design {*}[expr {$pdir ne "" ? [list -directive $pdir] : {}}]
+phys_opt_design {*}[expr {$expl ? {-directive AggressiveExplore} : {}}]
+route_design {*}[expr {$expl ? {-directive Explore} : {}}]
+if {$expl} { phys_opt_design -directive AggressiveExplore }
+report_utilization -file ${out}_util.rpt
+report_utilization -hierarchical -hierarchical_depth 3 -file ${out}_util_hier.rpt
+report_timing_summary -max_paths 10 -report_unconstrained -file ${out}_timing.rpt
+report_clock_interaction -file ${out}_clock_interaction.rpt
+report_cdc -file ${out}_cdc.rpt
+report_drc -file ${out}_drc.rpt
+write_bitstream -force ${out}.bit
