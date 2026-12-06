@@ -13,11 +13,11 @@ Not affiliated with the makers of the original machine; no logo of theirs is use
 
 | part | version |
 |---|---|
-| this repository | tag `rig-2026-12-05` |
+| this repository | tag `<tag>` |
 | harness, `rockchip/` daemons | https://github.com/beniacm/mega65-k325t-cm4 tag `rig-2026-12-05` (daemon files as in 2e2e40b) |
 | MEGA65 core (flash slot 0) | https://github.com/beniacm/mega65-core-k325t-cm4 built at c58ca80ab; tag `rig-2026-12-05` (documentation and comments on top) |
 | ROM | release R49 of https://github.com/X16Community/x16-rom, `rom.bin` (256 KB), not included |
-| bitstream | built from this repository as in `doc/x16_board.md` ("Build"): configuration data md5 d133fe5b9054024f4dd4d0c0528ff99b (not included) |
+| bitstream | built from this repository as in `doc/x16_board.md` ("Build"): configuration data md5 3e502ab9d2c4ac002ad200c8d0a4f286 (not included) |
 | bridge interface version | 5 (STATUS 65) |
 | daemon files (md5 prefixes, harness 2e2e40b) | m65d.py c4f03987, m65io.c 3d567120, m65input.py 7f0e8399, m65kbdmap.py 0f767c84, m65x16.py 9b59f857, m65x16card.py decb1927, x16/x16part.py a354bfd8 |
 
@@ -37,6 +37,13 @@ Not affiliated with the makers of the original machine; no logo of theirs is use
 - 10 of 10 core switches from flash; X16 at READY 6.7-6.8 s after the switch.
 - NVRAM save and preload, `x16prg`, NMI warm start, `x16peek` / `x16state`, `x16card` with blanks in
   names, the browser viewer's keyboard.
+- Sound (current build): a YM2151 test tone's folded images -83 / -90 dB and a PSG tone's -64 dB re the
+  tone (-17 / -23 and -19 dB on the earlier builds, which held the YM sample and interpolated linearly
+  to 48 kHz); output peaks at most 29,204 (-1 dBFS), 0 full-scale samples, in a loud demo and a game
+  intro that drives the limiter all the time.
+- The configuration flash's JEDEC ID read through this core: 01 60 18.
+- A title that "needs a pad" may simply read pad 1 because a USB pad is connected: it then ignores the
+  keyboard (Chase Vault); START on the pad starts it.
 
 Not tested: pad buttons pressed by hand; the Insert key of a USB keyboard on the module.
 
@@ -49,7 +56,7 @@ Not tested: pad buttons pressed by hand; the Insert key of a USB keyboard on the
 ## Build, simulate, test
 
 `doc/x16_board.md`: design, simulation, the build command and its expected figures, how the bitstream
-gets to the board (JTAG, then flash slot 1 from the module while the MEGA65 core runs), and the board
+gets to the board (JTAG, then flash slot 1 from the module), and the board
 test.  `doc/bridge-x16.md`: the FPGA <-> module interface.
 
 Quick check without the board (Verilator 5, GHDL 5, mtools, dosfstools):

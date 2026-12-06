@@ -23,6 +23,8 @@
 //              make_card.sh), X16B_SD_FILE (a file in its root, default HELLO.PRG), X16B_OUT (frames),
 //              X16B_MAXSEC (simulated seconds, default 6).
 #include <cstdio>
+#include <cmath>
+#include <algorithm>
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
@@ -75,6 +77,24 @@ static void capture_edge() {
     cap_de_d = de; cap_vs_d = vs;
 }
 static int audio_peak = 0;                               // max |pcm| since the last audio_reset()
+static bool audio_rec = false; static std::vector<int16_t> audio_l;   // HDMI samples (48 kHz) while audio_rec
+// configuration-flash model on the bridge's pass-through pins (SPI mode 0): answers JEDEC ID 9F with 01 60 18
+static int fl_bits = 0, fl_sck_d = 0, fl_cs_d = 1, fl_miso = 1; static uint8_t fl_cmd = 0; static long fl_frames = 0, fl_dummy_clks = 0;
+static void flash_model() {
+    int cs = m->flash_cs_n, sck = m->flash_sck;
+    if (!m->flash_active) { fl_sck_d = sck; fl_cs_d = 1; return; }
+    if (cs && sck && !fl_sck_d) fl_dummy_clks++;
+    if (!cs && fl_cs_d) { fl_bits = 0; fl_cmd = 0; fl_frames++; fl_miso = 1; }
+    if (!cs && sck && !fl_sck_d) { if (fl_bits < 8) fl_cmd = (fl_cmd << 1) | (m->flash_mosi & 1); fl_bits++; }
+    if (!cs && !sck && fl_sck_d && fl_bits >= 8) {          // shift out on the falling edge
+        static const uint8_t id[3] = {0x01, 0x60, 0x18};
+        int k = fl_bits - 8, byte = k / 8, bit = 7 - k % 8;
+        fl_miso = (fl_cmd == 0x9F && byte < 3) ? (id[byte] >> bit) & 1 : 1;
+    }
+    if (cs) fl_miso = 1;
+    m->flash_miso = fl_miso;
+    fl_sck_d = sck; fl_cs_d = cs;
+}
 static void audio_reset() { audio_peak = 0; }
 static void step() {
     uint64_t n = std::min(std::min(std::min((t / H16 + 1) * H16, (t / H25 + 1) * H25), std::min((t / H100 + 1) * H100, (t / HBR + 1) * HBR)), (t / HBT + 1) * HBT);
@@ -86,26 +106,29 @@ static void step() {
     m->clkbr  = (t / HBR) & 1 ? 0 : 1;
     m->bt_clk = (t / HBT) & 1 ? 0 : 1;
     m->eval();
+    flash_model();
     if (m->bt_clk && !bt_old) m->bt_d = bt_next();          // new byte after the rising edge
     if (m->clk25 && !c25_old && (cap_on || cap_y >= 0)) capture_edge();
     if (m->clk25 && !c25_old && m->pcm_clken) {
         int a = abs((int)(int16_t)m->pcm_l), b = abs((int)(int16_t)m->pcm_r);
         if (a > audio_peak) audio_peak = a;
         if (b > audio_peak) audio_peak = b;
+        if (audio_rec) audio_l.push_back((int16_t)m->pcm_l);
     }
 }
 static void run_ns(double ns) { uint64_t end = t + (uint64_t)(ns / UNIT_NS); while (t < end) step(); }
 static double now_s() { return t * UNIT_NS * 1e-9; }
 
 // ---------------------------------------------------------------- SPI master, mode 0, 40 MHz
+static double spi_half_ns = 12.5;                         // 40 MHz SCK (m65flash.py uses 20 MHz for 0x50)
 static std::vector<uint8_t> spi(const std::vector<uint8_t> &tx) {
     std::vector<uint8_t> rx; rx.reserve(tx.size());
     m->rk_cs_n = 0; m->rk_sck = 0; run_ns(50);
     for (uint8_t b : tx) {
         uint8_t r = 0;
         for (int i = 7; i >= 0; i--) {
-            m->rk_mosi = (b >> i) & 1; run_ns(12.5);
-            m->rk_sck = 1; r = (r << 1) | (m->rk_miso & 1); run_ns(12.5);
+            m->rk_mosi = (b >> i) & 1; run_ns(spi_half_ns);
+            m->rk_sck = 1; r = (r << 1) | (m->rk_miso & 1); run_ns(spi_half_ns);
             m->rk_sck = 0;
         }
         rx.push_back(r);
@@ -369,6 +392,56 @@ int main(int argc, char **argv) {
         audio_reset(); run_service(300e6);
         printf("  sound after the reset: peak %d\n", audio_peak);
         check(audio_peak < 64, "silent after the reset (FM and PSG notes stopped)");
+        printf("X16B SIM %s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
+        return fails ? 1 : 0;
+    }
+    if (getenv("X16B_FLASH")) {                          // configuration-flash pass-through (bridge 0x50)
+        printf("step F: JEDEC ID through the bridge's flash pass-through, as m65flash.py id\n");
+        std::vector<uint8_t> f = {0x50, 0x00, 0x04, 0x9F, 0x00, 0x00, 0x00, 0x00, 0x00};
+        spi_half_ns = 25.0; auto rx = spi(f); spi_half_ns = 12.5; run_ns(200000);
+        printf("  answer bytes 5..8: %02x %02x %02x %02x; frames seen by the flash %ld, dummy clocks before %ld\n",
+               rx[5], rx[6], rx[7], rx[8], fl_frames, fl_dummy_clks);
+        check(rx[6] == 0x01 && rx[7] == 0x60 && rx[8] == 0x18, "JEDEC ID 01 60 18 read through the pass-through");
+        check(m->flash_active == 0 && m->flash_cs_n == 1, "after the frame: flash released (CS# high, pins idle)");
+        printf("X16B SIM %s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
+        return fails ? 1 : 0;
+    }
+    if (getenv("X16B_YMTONE")) {                         // YM rate conversion seen at the HDMI output
+        printf("step Y: a YM2151 tone near 6.6 kHz (KC $4A = 440 Hz, MUL 15, one operator), the HDMI samples\n");
+        auto halt = [&](int on) {
+            core_put({0x09, (uint8_t)on});
+            for (int i = 0; i < 100; i++) { run_ns(500000); if (((status()[60] & 0x80) != 0) == (on != 0)) break; }
+        };
+        auto ram = [&](uint32_t a, std::vector<uint8_t> d) {
+            std::vector<uint8_t> f = {0x08, (uint8_t)(a >> 16), (uint8_t)(a >> 8), (uint8_t)a};
+            f.insert(f.end(), d.begin(), d.end()); core_put(f); run_ns(100000);
+        };
+        // $0400: X = 0; wait while the YM is busy; $9F40 = table[X]; $9F41 = table[X+1]; X += 2; until X = 56; RTS
+        std::vector<uint8_t> code = {0xA2, 0x00, 0x2C, 0x41, 0x9F, 0x30, 0xFB, 0xBD, 0x20, 0x04, 0x8D, 0x40, 0x9F,
+                                     0xBD, 0x21, 0x04, 0x8D, 0x41, 0x9F, 0xE8, 0xE8, 0xE0, 0x38, 0xD0, 0xE9, 0x60};
+        // channel 0: RL both + CON 7, KC $4A, KF 0; DT1/MUL: MUL 15 on all operators; TL 0 on M1, 127 on the others;
+        // AR 31, D1R / D2R 0, D1L 0 / RR 15; key on M1 only
+        std::vector<uint8_t> tab = {0x20, 0xC7, 0x28, 0x4A, 0x30, 0x00, 0x40, 0x0F, 0x48, 0x0F, 0x50, 0x0F, 0x58, 0x0F,
+                                    0x60, 0x00, 0x68, 0x7F, 0x70, 0x7F, 0x78, 0x7F, 0x80, 0x1F, 0x88, 0x1F, 0x90, 0x1F,
+                                    0x98, 0x1F, 0xA0, 0x00, 0xA8, 0x00, 0xB0, 0x00, 0xB8, 0x00, 0xC0, 0x00, 0xC8, 0x00,
+                                    0xD0, 0x00, 0xD8, 0x00, 0xE0, 0x0F, 0xE8, 0x0F, 0xF0, 0x0F, 0xF8, 0x0F, 0x08, 0x08};
+        halt(1); ram(0x0400, code); ram(0x0420, tab); halt(0);
+        type_text("SYS 1024\r"); run_service(200e6);
+        dump(screen());
+
+        audio_l.clear(); audio_rec = true; run_service(500e6); audio_rec = false;
+        size_t n = audio_l.size();
+        auto dft = [&](double f) { double re = 0, im = 0; for (size_t k = 0; k < n; k++) { double w = 0.5 - 0.5 * cos(2 * M_PI * k / (n - 1));
+            re += audio_l[k] * w * cos(2 * M_PI * f * k / 48000.0); im += audio_l[k] * w * sin(2 * M_PI * f * k / 48000.0); } return 10 * log10(re * re + im * im + 1e-9); };
+        double fpk = 0, lpk = -1e9;
+        for (double f = 6000; f < 7200; f += 2) { double l = dft(f); if (l > lpk) { lpk = l; fpk = f; } }
+        for (double f = fpk - 2; f <= fpk + 2; f += 0.25) { double l = dft(f); if (l > lpk) { lpk = l; fpk = f; } }
+        double fa = fabs(7102.3 - fpk), fb = 7102.3 + fpk, la = -1e9, lb = -1e9;
+        for (double f = fa - 3; f <= fa + 3; f += 0.25) la = std::max(la, dft(f));
+        for (double f = fb - 3; f <= fb + 3; f += 0.25) lb = std::max(lb, dft(f));
+        printf("  %zu samples; tone %.1f Hz; folded lines %.1f Hz %+.1f dB, %.1f Hz %+.1f dB re tone\n", n, fpk, fa, la - lpk, fb, lb - lpk);
+        check(n > 20000 && lpk > 100, "the YM tone reaches the HDMI output");
+        check(la - lpk < -60 && lb - lpk < -60, "folded YM images below -60 dB (YM rate conversion band-limited)");
         printf("X16B SIM %s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
         return fails ? 1 : 0;
     }

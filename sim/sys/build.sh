@@ -16,7 +16,7 @@ mkdir -p "$OBJ" "$GEN"
 ( cd "$GEN" && rm -f *.cf && ghdl -a --std=08 -fsynopsys "$VIA_VHD" && \
   ghdl --synth --std=08 -fsynopsys --out=verilog iecdrv_via6522 > iecdrv_via6522.v 2> ghdl_synth.log )
 python3 -I "$HERE/tools/bin2hex.py" "$ROM" "$GEN/rom.hex"
-SRCS="$ROOT/sys/x16_sys.v $ROOT/sys/x16_vera_adapter.v $ROOT/sys/x16_ym.v $ROOT/sys/x16_audio_mix.v
+SRCS="$ROOT/sys/x16_sys.v $ROOT/sys/x16_vera_adapter.v $ROOT/sys/x16_ym.v $ROOT/sys/x16_audio_mix.v $ROOT/sys/x16_ym_fir_rom.v
  $ROOT/sys/x16_i2c_slave.v $ROOT/sys/x16_smc.v $ROOT/sys/x16_rtc.v $GEN/iecdrv_via6522.v
  $(ls $ROOT/cpu/kdyke65c02/*.v) $(find $ROOT/vera/rtl -name '*.v' | sort)
  $ROOT/sys/third_party/ikaopm/IKAOPM.v $(ls $ROOT/sys/third_party/ikaopm/IKAOPM_modules/*.v)"

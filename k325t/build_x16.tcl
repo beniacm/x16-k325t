@@ -7,11 +7,11 @@ set part xc7k325tffg676-1
 foreach f [lsort [glob $root/vera/rtl/*.v $root/vera/rtl/*/*.v]] { read_verilog $f }
 foreach f [lsort [glob $root/cpu/kdyke65c02/*.v]] { read_verilog $f }
 read_verilog [list $root/sys/x16_sys.v $root/sys/x16_vera_adapter.v $root/sys/x16_ym.v \
-    $root/sys/x16_audio_mix.v $root/sys/x16_i2c_slave.v $root/sys/x16_smc.v $root/sys/x16_rtc.v \
+    $root/sys/x16_audio_mix.v $root/sys/x16_ym_fir_rom.v $root/sys/x16_i2c_slave.v $root/sys/x16_smc.v $root/sys/x16_rtc.v \
     $root/sys/third_party/ikaopm/IKAOPM.v]
 foreach f [lsort [glob $root/sys/third_party/ikaopm/IKAOPM_modules/*.v]] { read_verilog $f }
-read_verilog [list $root/k325t/rtl/x16_board.v $root/k325t/rtl/x16_mailbox.v $root/k325t/rtl/audio_48k.v \
-    $root/k325t/rtl/linux_fb_x16.v $root/k325t/rtl/bt656_video.v $root/k325t/rtl/x16_limiter.v \
+read_verilog [list $root/k325t/rtl/x16_board.v $root/k325t/rtl/x16_mailbox.v $root/k325t/rtl/audio_48k.v $root/k325t/rtl/x16_hdmi_fir_rom.v \
+    $root/k325t/rtl/linux_fb_x16.v $root/k325t/rtl/bt656_video.v $root/k325t/rtl/x16_limiter.v $root/k325t/rtl/x16_audio_out.v \
     $root/k325t/rtl/k325t_x16_top.v]
 read_vhdl -vhdl2008 $root/sys/third_party/via6522/iecdrv_via6522.vhd
 read_vhdl [list $root/k325t/vhdl/types_pkg.vhdl $root/k325t/vhdl/hdmi_tx_encoder.vhdl \

@@ -57,6 +57,9 @@ module x16_board #(
 
     output wire        iprog_toggle,
     output wire [31:0] iprog_addr,
+    // configuration flash pass-through (bridge 0x50; clkbr): to STARTUPE2 / the flash pins in the top
+    output wire        flash_active, flash_sck, flash_cs_n, flash_mosi,
+    input  wire        flash_miso,
     output wire        machine_reset_out,
     output wire        bridge_active,
 
@@ -221,13 +224,10 @@ module x16_board #(
         assign nv_flat[511 - gi * 8 -: 8] = nv_shadow[gi];
     end endgenerate
 
-    // the emulator's output stage: undo sys/'s headroom shift, limit as x16-emulator src/audio.c
-    wire               lim_strobe, limiting;
-    wire signed [15:0] lim_l, lim_r;
-    x16_limiter #(.MIX_SHIFT(3), .LIMIT(1)) limiter(.clk(clk25), .rst(rst25), .in_strobe(a_strobe),
-        .in_l(a_l), .in_r(a_r), .out_strobe(lim_strobe), .out_l(lim_l), .out_r(lim_r), .limiting(limiting));
-    audio_48k audio(.clk25(clk25), .rst(rst25), .in_strobe(lim_strobe), .in_l(lim_l), .in_r(lim_r),
-        .pcm_clken(pcm_clken), .pcm_l(pcm_l), .pcm_r(pcm_r), .pcm_acr(pcm_acr));
+    // the output stage: 48 kHz resampler, then the emulator's limiter (x16_audio_out.v; ceiling -1 dBFS)
+    wire               limiting;
+    x16_audio_out audio(.clk25(clk25), .rst(rst25), .in_strobe(a_strobe), .in_l(a_l), .in_r(a_r),
+        .pcm_clken(pcm_clken), .pcm_l(pcm_l), .pcm_r(pcm_r), .pcm_acr(pcm_acr), .limiting(limiting));
 
     // ------------------------------------------------------------------ SD emulator on VERA's SPI pins
     wire        sd_rd_req, sd_wr_req, sd_rd_ready, sd_rd_error, sd_wr_ack, sd_wr_nak, sd_inited, wbuf_we;
@@ -269,6 +269,8 @@ module x16_board #(
         .video_diag2({8'h58, 8'h05, vsync_count, 4'd0, rom_bytes, mb_dropped}),
         .video_sel(video_sel), .core_stat({nv_flat, lf_diag, 96'd0}), .core_stat2(pk_flat),
         .iprog_toggle(iprog_toggle), .iprog_addr(iprog_addr),
+        .flash_active(flash_active), .flash_sck(flash_sck), .flash_cs_n(flash_cs_n), .flash_mosi(flash_mosi),
+        .flash_miso(flash_miso),
         .core_rx_free(mb_free), .core_rx_we(mb_we), .core_rx_waddr(mb_waddr), .core_rx_wdata(mb_wdata),
         .core_rx_push(mb_push), .core_rx_len(mb_len), .spi_active(bridge_active));
 endmodule

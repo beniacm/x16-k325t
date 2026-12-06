@@ -82,3 +82,14 @@ set_max_delay -datapath_only -from [get_clocks clk16] -to [get_clocks clk100] 20
 set_false_path -from [get_ports {reset_button rk_sck rk_cs_n rk_mosi}]
 set_false_path -to   [get_ports rk_miso]
 set_false_path -to   [get_ports {led[*]}]
+
+## Configuration flash (S25FL128L, the FPGA's configuration pins; CCLK via STARTUPE2): the module's
+## pass-through (rk_bridge 0x50, x1 SPI at clkbr / 6), as in the MEGA65 core.  The engine samples MISO
+## and changes its outputs in the middle of 6-clock bit cells: no I/O timing to constrain.
+set_property -dict {PACKAGE_PIN B24 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {qspi_db[0]}]
+set_property -dict {PACKAGE_PIN A25 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {qspi_db[1]}]
+set_property -dict {PACKAGE_PIN B22 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {qspi_db[2]}]
+set_property -dict {PACKAGE_PIN A22 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports {qspi_db[3]}]
+set_property -dict {PACKAGE_PIN C23 IOSTANDARD LVCMOS33}             [get_ports qspi_csn]
+set_false_path -to   [get_ports {qspi_csn qspi_db[*]}]
+set_false_path -from [get_ports {qspi_db[*]}]

@@ -1,7 +1,8 @@
 -- rk_bridge_x16.vhdl (x16-k325t): rk_bridge for the X16 machine, plain std_logic_vector ports.
 --   SD emulator interface (cpuclk = the SD emulator's clock), INPUT ctrl, IPROG, STATUS 60..71
 --   diagnostics and the CORE_PUT mailbox (command 0x90).  Monitor UART, matrix, joysticks, pots,
---   Ethernet and VIDEO are idle; the configuration-flash pass-through is not connected to the flash.
+--   and Ethernet are idle.  The configuration-flash pass-through (0x50, x1 SPI) goes to the flash pins
+--   through the top's STARTUPE2 (flash_*), as in the MEGA65 core.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -44,6 +45,12 @@ entity rk_bridge_x16 is
     video_sel    : out std_logic_vector(7 downto 0);    -- 0x70 VIDEO (clk domain; static levels)
     iprog_toggle : out std_logic;
     iprog_addr   : out std_logic_vector(31 downto 0);
+    -- configuration flash pass-through (clk; SPI mode 0, x1)
+    flash_active : out std_logic;
+    flash_sck    : out std_logic;
+    flash_cs_n   : out std_logic;
+    flash_mosi   : out std_logic;
+    flash_miso   : in  std_logic;
     -- CORE_PUT mailbox (clk)
     core_rx_free : in  std_logic_vector(3 downto 0);
     core_rx_we   : out std_logic;
@@ -75,8 +82,8 @@ begin
       mon_rx => open, mon_tx => '1',
       matrix_col_idx => 0, matrix_col => open,
       joya => open, joyb => open, ctrl => ctrl, pots => open,
-      flash_active => open, flash_sck => open, flash_cs_n => open, flash_mosi => open,
-      flash_miso => '1',
+      flash_active => flash_active, flash_sck => flash_sck, flash_cs_n => flash_cs_n,
+      flash_mosi => flash_mosi, flash_miso => flash_miso,
       iprog_toggle => iprog_toggle, video_sel => video_sel,
       video_diag => video_diag, video_diag2 => video_diag2, core_stat => core_stat, core_stat2 => core_stat2,
       sd_status => (others => '0'), sd_diag => (others => '0'),

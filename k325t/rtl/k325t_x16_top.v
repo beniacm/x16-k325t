@@ -20,7 +20,9 @@ module k325t_x16_top (
     input  wire       rk_mosi,
     output wire       rk_miso,
     input  wire       bt_clk,
-    input  wire [7:0] bt_d);                 // BT.656 data (Radxa CM3 VOP_BT656_M1)
+    input  wire [7:0] bt_d,                  // BT.656 data (Radxa CM3 VOP_BT656_M1)
+    inout  wire [3:0] qspi_db,               // configuration flash (S25FL128L): only the module's
+    output wire       qspi_csn);             // pass-through (bridge 0x50) uses it; CCLK via STARTUPE2
 
     wire clk_fb, clk_fb_b, c16_u, c250_u, c25_u, cbr_u, c100_u, locked;
     wire clk16, clk250, clk25, clkbr, clk100;
@@ -57,6 +59,7 @@ module k325t_x16_top (
     wire        hs, vs, de, pcm_clken, pcm_acr, rst25, iprog_toggle, mreset, active;
     wire [15:0] pcm_l, pcm_r;
     wire [31:0] iprog_addr;
+    wire        fl_act, fl_sck, fl_cs_n, fl_mosi;
 
     x16_board board (
         .clk16(clk16), .clk25(clk25), .clk100(clk100), .clkbr(clkbr), .rst_async(!locked || !locked2),
@@ -66,6 +69,8 @@ module k325t_x16_top (
         .hdmi_r(r), .hdmi_g(g), .hdmi_b(b), .hdmi_hs(hs), .hdmi_vs(vs), .hdmi_de(de),
         .pcm_clken(pcm_clken), .pcm_l(pcm_l), .pcm_r(pcm_r), .pcm_acr(pcm_acr), .rst25_out(rst25),
         .iprog_toggle(iprog_toggle), .iprog_addr(iprog_addr), .machine_reset_out(mreset),
+        .flash_active(fl_act), .flash_sck(fl_sck), .flash_cs_n(fl_cs_n), .flash_mosi(fl_mosi),
+        .flash_miso(qspi_db[1]),
         .bridge_active(active),
         .dbg_sync(), .dbg_ce(), .dbg_addr(), .dbg_rom_bank());
 
@@ -76,6 +81,20 @@ module k325t_x16_top (
         .tmds_data_p(tmds_data_p), .tmds_data_n(tmds_data_n), .tmds_clk_p(tmds_clk_p), .tmds_clk_n(tmds_clk_n));
 
     rk_iprog iprog (.clk(clk25), .iprog_toggle(iprog_toggle), .iprog_addr(iprog_addr));
+
+    // Configuration flash: the module's x1 SPI pass-through (rk_bridge 0x50, as in the MEGA65 core:
+    // DQ0 = MOSI, DQ1 = MISO, DQ2 / DQ3 = WP# / HOLD# held high during a frame); idle otherwise
+    // (CS# high, data pins released).  CCLK is the FPGA's configuration clock pin, reached only
+    // through STARTUPE2.USRCCLKO.
+    STARTUPE2 #(.PROG_USR("FALSE"), .SIM_CCLK_FREQ(10.0)) startup (
+        .CFGCLK(), .CFGMCLK(), .EOS(), .PREQ(),
+        .CLK(1'b0), .GSR(1'b0), .GTS(1'b0), .KEYCLEARB(1'b0), .PACK(1'b0),
+        .USRCCLKO(fl_act ? fl_sck : 1'b0), .USRCCLKTS(1'b0), .USRDONEO(1'b1), .USRDONETS(1'b1));
+    assign qspi_csn   = fl_act ? fl_cs_n : 1'b1;
+    assign qspi_db[0] = fl_act ? fl_mosi : 1'bz;
+    assign qspi_db[1] = 1'bz;
+    assign qspi_db[2] = fl_act ? 1'b1 : 1'bz;
+    assign qspi_db[3] = fl_act ? 1'b1 : 1'bz;
 
     reg [24:0] heartbeat = 25'd0;
     always @(posedge clk25) heartbeat <= heartbeat + 25'd1;

@@ -1,6 +1,8 @@
 // tb_limiter.cpp -- k325t/rtl/x16_limiter.v against the X16 emulator's limiter (src/audio.c), sample by
 // sample: input = the sys/ headroom mix (mix >>> 3) of a test signal that is quiet, then far too loud
 // (the emulator clips it down), then quiet again (the slow recovery).  Usage: Vlim [control]
+// Built with -DIW24 (-GIW=24 -GMIX_SHIFT=0): the configuration after the HDMI resampler
+// (x16_audio_out), fed the same samples already scaled (x 8) on a 24-bit input.
 #include <cstdio>
 #include <cstdlib>
 #include <cstdint>
@@ -29,7 +31,12 @@ int main(int argc, char **argv) {
         int32_t el = (int32_t)(((int64_t)rl * lim) >> 16), er = (int32_t)(((int64_t)rr * lim) >> 16);
         if (el > 32767) el = 32767; if (el < -32768) el = -32768; if (er > 32767) er = 32767; if (er < -32768) er = -32768;
         if (lim < (1u << 16)) lim++;
-        m->in_l = in_l; m->in_r = in_r; m->in_strobe = 1; tick(); m->in_strobe = 0;
+#ifdef IW24
+        m->in_l = (uint32_t)(in_l * 8) & 0xFFFFFF; m->in_r = (uint32_t)(in_r * 8) & 0xFFFFFF;
+#else
+        m->in_l = in_l; m->in_r = in_r;
+#endif
+        m->in_strobe = 1; tick(); m->in_strobe = 0;
         int got = 0;
         for (int k = 0; k < 40 && !got; k++) { tick(); if (m->out_strobe) got = 1; }
         int16_t ol = m->out_l, orr = m->out_r;
@@ -38,6 +45,9 @@ int main(int argc, char **argv) {
         limited += m->limiting; n++;
     }
     printf("  full-scale samples at the output: %d\n", fullscale);
+    #ifdef IW24
+    printf("(24-bit input, MIX_SHIFT 0) ");
+#endif
     printf("LIMITER %s (ceiling %d): %d samples, %d different, %d with gain < 1\n", bad ? "FAIL" : "PASS", CEIL, n, bad, limited);
     delete m; return bad ? 1 : 0;
 }

@@ -13,9 +13,9 @@ mkdir -p "$OUT/gen"
   nice -n 19 ghdl --synth --std=08 -fsynopsys --out=verilog rk_bridge_x16 > rk_bridge_x16.v 2> synth_bridge.log && \
   nice -n 19 ghdl --synth --std=08 -fsynopsys --out=verilog sd_emu_x16 > sd_emu_x16.v 2> synth_sd.log && \
   nice -n 19 ghdl --synth --std=08 -fsynopsys --out=verilog iecdrv_via6522 > iecdrv_via6522.v 2> synth_via.log )
-SRCS="$ROOT/k325t/rtl/x16_board.v $ROOT/k325t/rtl/x16_mailbox.v $ROOT/k325t/rtl/audio_48k.v
- $ROOT/k325t/rtl/linux_fb_x16.v $ROOT/k325t/rtl/bt656_video.v $ROOT/k325t/rtl/x16_limiter.v
- $ROOT/sys/x16_sys.v $ROOT/sys/x16_vera_adapter.v $ROOT/sys/x16_ym.v $ROOT/sys/x16_audio_mix.v
+SRCS="$ROOT/k325t/rtl/x16_board.v $ROOT/k325t/rtl/x16_mailbox.v $ROOT/k325t/rtl/audio_48k.v $ROOT/k325t/rtl/x16_hdmi_fir_rom.v
+ $ROOT/k325t/rtl/linux_fb_x16.v $ROOT/k325t/rtl/bt656_video.v $ROOT/k325t/rtl/x16_limiter.v $ROOT/k325t/rtl/x16_audio_out.v
+ $ROOT/sys/x16_sys.v $ROOT/sys/x16_vera_adapter.v $ROOT/sys/x16_ym.v $ROOT/sys/x16_audio_mix.v $ROOT/sys/x16_ym_fir_rom.v
  $ROOT/sys/x16_i2c_slave.v $ROOT/sys/x16_smc.v $ROOT/sys/x16_rtc.v
  $OUT/gen/iecdrv_via6522.v $OUT/gen/rk_bridge_x16.v $OUT/gen/sd_emu_x16.v
  $(ls $ROOT/cpu/kdyke65c02/*.v) $(find $ROOT/vera/rtl -name '*.v' | sort)
