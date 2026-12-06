@@ -13,9 +13,9 @@ Not affiliated with the makers of the original machine; no logo of theirs is use
 
 | part | version |
 |---|---|
-| this repository | tag `<tag>` |
-| harness, `rockchip/` daemons | https://github.com/beniacm/mega65-k325t-cm4 tag `rig-2026-12-05` (daemon files as in 2e2e40b) |
-| MEGA65 core (flash slot 0) | https://github.com/beniacm/mega65-core-k325t-cm4 built at c58ca80ab; tag `rig-2026-12-05` (documentation and comments on top) |
+| this repository | tag `rig-2026-12-06` |
+| harness, `rockchip/` daemons | https://github.com/beniacm/mega65-k325t-cm4 tag `rig-2026-12-06` (daemon files as in 2e2e40b) |
+| MEGA65 core (flash slot 0) | https://github.com/beniacm/mega65-core-k325t-cm4 built at 25f4cc1b5 (54 MHz clock switch); tag `rig-2026-12-06` (documentation and comments on top) |
 | ROM | release R49 of https://github.com/X16Community/x16-rom, `rom.bin` (256 KB), not included |
 | bitstream | built from this repository as in `doc/x16_board.md` ("Build"): configuration data md5 3e502ab9d2c4ac002ad200c8d0a4f286 (not included) |
 | bridge interface version | 5 (STATUS 65) |
