@@ -122,7 +122,8 @@ TCL=build_x16.tcl k325t/build.sh x16_k325t_radxacm3
   6 or more Vivado processes run, then builds at nice 19.
 - Result: `build/bit/x16_k325t_radxacm3.bit` plus the reports (`_util.rpt`, `_timing.rpt`, ...) and
   the Vivado log next to it (`BITDIR` moves them).  About 10 minutes.
-- Expected result (rebuilt from a fresh clone of this repository): 9,327 LUTs, 9,005 registers,
+- Expected result (the build in flash on the test board; rebuilt from a fresh clone of this repository
+  with the same configuration data): 9,327 LUTs, 9,005 registers,
   380 / 445 RAMB36 tiles, 13 DSP48, 0 critical warnings, all timing met: clkbr +0.186 ns, clk100
   +5.178 ns, clk16 +43.682 ns, clk25 +27.224 ns, clk250 +2.142 ns, hold +0.030 ns.  The `.bit` file is
   5,328,214 bytes; its configuration data (the 'e' field, 5,328,072 bytes) has md5

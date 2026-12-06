@@ -37,8 +37,8 @@ Not affiliated with the makers of the original machine; no logo of theirs is use
 - 10 of 10 core switches from flash; X16 at READY 6.7-6.8 s after the switch.
 - NVRAM save and preload, `x16prg`, NMI warm start, `x16peek` / `x16state`, `x16card` with blanks in
   names, the browser viewer's keyboard.
-- Sound (current build): a YM2151 test tone's folded images -83 / -90 dB and a PSG tone's -64 dB re the
-  tone (-17 / -23 and -19 dB on the earlier builds, which held the YM sample and interpolated linearly
+- Sound (current build, from flash): a YM2151 test tone's folded images -82 / -88 dB and a PSG tone's -63 dB
+  re the tone (-17 / -23 and -19 dB on the earlier builds, which held the YM sample and interpolated linearly
   to 48 kHz); output peaks at most 29,204 (-1 dBFS), 0 full-scale samples, in a loud demo and a game
   intro that drives the limiter all the time.
 - The configuration flash's JEDEC ID read through this core: 01 60 18.
