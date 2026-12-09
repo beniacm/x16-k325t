@@ -6,7 +6,10 @@
 //   runs at 162.5 MHz from a second MMCM fed by the 100 MHz clock (100 x 8.125 = VCO 812.5, /5),
 //   near the MEGA65's 162 MHz; until top 2 it was CLKOUT3 /6 = 166.67 MHz with 0.082 ns slack.
 //   SW3 resets the machine only; the MMCM locks reset everything.
-//   The module's picture: BT.656 on bt_clk / bt_d (Radxa CM3 pins as the MEGA65 top) -> linux_fb_x16.
+//   The module's picture (only with `define X16_LINUX_FB, build variable X16_LINUX_FB=1): BT.656 on
+//   bt_clk / bt_d (Radxa CM3 pins as the MEGA65 top) -> linux_fb_x16.  Without it (the default) the
+//   two ports stay plain inputs without a load (no pull, as before: a module in the old one-HDMI mode
+//   still drives them) and the block RAM of the picture buffer holds 1 MB of banked RAM instead of 512 KB.
 module k325t_x16_top (
     input  wire       clk_in,
     input  wire       reset_button,
@@ -19,7 +22,7 @@ module k325t_x16_top (
     input  wire       rk_cs_n,
     input  wire       rk_mosi,
     output wire       rk_miso,
-    input  wire       bt_clk,
+    input  wire       bt_clk,                // without X16_LINUX_FB: inputs, unused
     input  wire [7:0] bt_d,                  // BT.656 data (Radxa CM3 VOP_BT656_M1)
     inout  wire [3:0] qspi_db,               // configuration flash (S25FL128L): only the module's
     output wire       qspi_csn);             // pass-through (bridge 0x50) uses it; CCLK via STARTUPE2
@@ -52,8 +55,16 @@ module k325t_x16_top (
         .LOCKED(locked2), .PWRDWN(1'b0), .RST(!locked));
     BUFG b_fb2 (.I(clk_fb2), .O(clk_fb2_b));
     BUFG b_br  (.I(cbr_u),  .O(clkbr));
+`ifdef X16_LINUX_FB
+    localparam LINUX_FB = 1;
     wire bt_clk_b;
     BUFG btclk_bufg (.I(bt_clk), .O(bt_clk_b));
+    wire [7:0] bt_d_i = bt_d;
+`else
+    localparam LINUX_FB = 0;
+    wire bt_clk_b = 1'b0;
+    wire [7:0] bt_d_i = 8'd0;
+`endif
 
     wire [7:0]  r, g, b;
     wire        hs, vs, de, pcm_clken, pcm_acr, rst25, iprog_toggle, mreset, active;
@@ -61,11 +72,11 @@ module k325t_x16_top (
     wire [31:0] iprog_addr;
     wire        fl_act, fl_sck, fl_cs_n, fl_mosi;
 
-    x16_board board (
+    x16_board #(.LINUX_FB(LINUX_FB)) board (
         .clk16(clk16), .clk25(clk25), .clk100(clk100), .clkbr(clkbr), .rst_async(!locked || !locked2),
         .sw_reset(!reset_button),
         .rk_sck(rk_sck), .rk_cs_n(rk_cs_n), .rk_mosi(rk_mosi), .rk_miso(rk_miso),
-        .bt_clk(bt_clk_b), .bt_d(bt_d),
+        .bt_clk(bt_clk_b), .bt_d(bt_d_i),
         .hdmi_r(r), .hdmi_g(g), .hdmi_b(b), .hdmi_hs(hs), .hdmi_vs(vs), .hdmi_de(de),
         .pcm_clken(pcm_clken), .pcm_l(pcm_l), .pcm_r(pcm_r), .pcm_acr(pcm_acr), .rst25_out(rst25),
         .iprog_toggle(iprog_toggle), .iprog_addr(iprog_addr), .machine_reset_out(mreset),

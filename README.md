@@ -2,7 +2,7 @@
 
 An X16-compatible core for the QMTech XC7K325T core board ("K325T") on a CM4-format carrier with a
 Radxa CM3 module.  The FPGA holds the machine: 65C02 at 8 MHz, VERA, YM2151, two VIAs, SMC and RTC
-models, 256 KB ROM, 40 KB + 512 KB RAM, an SD card emulator.  The Linux module loads the ROM, serves
+models, 256 KB ROM, 40 KB + 1 MB RAM, an SD card emulator.  The Linux module loads the ROM, serves
 the SD card and feeds keyboard, mouse, pads and the clock.  Picture and sound go out over HDMI
 (640x480, 48 kHz).  The module-side daemons and the core switching (MEGA65 in flash slot 0, this
 core in slot 1) are in the harness repository, https://github.com/beniacm/mega65-k325t-cm4.

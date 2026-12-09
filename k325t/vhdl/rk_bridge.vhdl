@@ -139,6 +139,10 @@ entity rk_bridge is
     video_diag2    : in  std_logic_vector(63 downto 0) := (others => '0');  -- STATUS 64..71 (async, diagnostic)
     core_stat      : in  std_logic_vector(639 downto 0) := (others => '0'); -- STATUS 72..151 (async, core-specific)
     core_stat2     : in  std_logic_vector(543 downto 0) := (others => '0'); -- STATUS 152..219 (x16-k325t: RAM peek)
+    -- STATUS byte 51 = core capabilities (common to every core; a constant): b7 = 1 the byte is valid,
+    -- b0 = 1 the bitstream has the Linux picture (VIDEO 0x70 b0 switches the HDMI output to it);
+    -- b6..b1 reserved 0.  0x00 (default) = as before: the daemon falls back to its core-id table
+    caps           : in  std_logic_vector(7 downto 0) := x"00";
     sd_status      : in  std_logic_vector(7 downto 0) := (others => '0');   -- STATUS 24 (async, diagnostic)
     sd_diag        : in  std_logic_vector(95 downto 0) := (others => '0');  -- STATUS 25..36 (async, diagnostic)
     iprog_addr     : out std_logic_vector(31 downto 0);
@@ -432,6 +436,7 @@ begin
         when 19 => v := std_logic_vector(eth_drops_r);
         when 24 => v := sd_status;
         when 25 to 36 => v := sd_diag(95 - (st - 25) * 8 downto 88 - (st - 25) * 8);
+        when 51 => v := caps;
         when 52 => v := CORE_ID;
         when 53 => v := "0000000" & fl_ovf;
         when 54 => v := vld(15 downto 8);

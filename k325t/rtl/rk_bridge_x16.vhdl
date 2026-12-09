@@ -42,6 +42,7 @@ entity rk_bridge_x16 is
     video_diag2  : in  std_logic_vector(63 downto 0);   -- STATUS 64..71
     core_stat    : in  std_logic_vector(639 downto 0);  -- STATUS 72..151
     core_stat2   : in  std_logic_vector(543 downto 0);  -- STATUS 152..219 (RAM peek)
+    caps         : in  std_logic_vector(7 downto 0);    -- STATUS 51 core capabilities (constant)
     video_sel    : out std_logic_vector(7 downto 0);    -- 0x70 VIDEO (clk domain; static levels)
     iprog_toggle : out std_logic;
     iprog_addr   : out std_logic_vector(31 downto 0);
@@ -85,7 +86,7 @@ begin
       flash_active => flash_active, flash_sck => flash_sck, flash_cs_n => flash_cs_n,
       flash_mosi => flash_mosi, flash_miso => flash_miso,
       iprog_toggle => iprog_toggle, video_sel => video_sel,
-      video_diag => video_diag, video_diag2 => video_diag2, core_stat => core_stat, core_stat2 => core_stat2,
+      video_diag => video_diag, video_diag2 => video_diag2, core_stat => core_stat, core_stat2 => core_stat2, caps => caps,
       sd_status => (others => '0'), sd_diag => (others => '0'),
       iprog_addr => iprog_addr,
       eth_tx_avail => '0', eth_tx_len => (others => '0'), eth_tx_raddr => open,

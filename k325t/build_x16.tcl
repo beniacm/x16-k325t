@@ -19,9 +19,13 @@ read_vhdl [list $root/k325t/vhdl/types_pkg.vhdl $root/k325t/vhdl/hdmi_tx_encoder
     $root/k325t/vhdl/rk_bridge.vhdl $root/k325t/vhdl/rk_iprog.vhdl $root/k325t/vhdl/sd_emu.vhdl \
     $root/k325t/rtl/rk_bridge_x16.vhdl $root/k325t/rtl/sd_emu_x16.vhdl $root/k325t/rtl/hdmi_out_m1.vhdl]
 read_xdc $root/k325t/xdc/k325t_x16_radxacm3.xdc
+# X16_LINUX_FB=1: the Linux picture (linux_fb_x16, BT.656 input, 512 KB banked RAM) as up to t3h;
+# default: no picture, 1 MB banked RAM
+set lfb [expr {[info exists ::env(X16_LINUX_FB)] && $::env(X16_LINUX_FB) eq "1"}]
+if {$lfb} { read_xdc $root/k325t/xdc/k325t_x16_radxacm3_linuxfb.xdc }
 
 synth_design -top k325t_x16_top -part $part -include_dirs [list $root/cpu/kdyke65c02 $root/vera/rtl] \
-    -verilog_define CMOS=1 {*}[expr {[info exists ::env(X16_SYS_PADS_NV)] ? {-verilog_define X16_SYS_PADS_NV=1} : {}}]
+    -verilog_define CMOS=1 {*}[expr {$lfb ? {-verilog_define X16_LINUX_FB=1} : {}}] {*}[expr {[info exists ::env(X16_SYS_PADS_NV)] ? {-verilog_define X16_SYS_PADS_NV=1} : {}}]
 report_utilization -file ${out}_util_synth.rpt
 # X16_IMPL=explore: Explore directives (more margin on the bridge clock, longer run)
 set expl [expr {[info exists ::env(X16_IMPL)] && $::env(X16_IMPL) eq "explore"}]
@@ -38,4 +42,5 @@ report_timing_summary -max_paths 10 -report_unconstrained -file ${out}_timing.rp
 report_clock_interaction -file ${out}_clock_interaction.rpt
 report_cdc -file ${out}_cdc.rpt
 report_drc -file ${out}_drc.rpt
+report_io -file ${out}_io.rpt
 write_bitstream -force ${out}.bit

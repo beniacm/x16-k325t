@@ -50,22 +50,20 @@ create_generated_clock -name clk100 [get_pins mmcm/CLKOUT4]
 ## build); the CORE_PUT mailbox is a dual-clock RAM with toggle-synchronised slot state; the STATUS
 ## diagnostics are display values; IPROG = toggle + stable address, 3-FF synchroniser (clk25).
 set_clock_groups -asynchronous -group [get_clocks clkbr] -group [get_clocks {clk16 clk25 clk250 clk100}]
-## The module's picture (top 3): BT.656 from the Radxa CM3 (pins as the MEGA65 top's radxacm3-bus.xdc).
-## bt_clk meets the rest only through linux_fb_x16's dual-clock buffer (written in bt_clk, read in
-## clk25: a picture, tearing allowed) and its quasi-static diag / select bits (2-FF synchronised).
-set_property -dict {PACKAGE_PIN C12 IOSTANDARD LVCMOS33} [get_ports bt_clk]
-create_clock -period 18.518 -name bt_clk [get_ports bt_clk]
-set_property CLOCK_DEDICATED_ROUTE FALSE [get_nets -of_objects [get_pins btclk_bufg/I]]
-set_property -dict {PACKAGE_PIN A13 IOSTANDARD LVCMOS33} [get_ports {bt_d[0]}]
-set_property -dict {PACKAGE_PIN B15 IOSTANDARD LVCMOS33} [get_ports {bt_d[1]}]
-set_property -dict {PACKAGE_PIN B9  IOSTANDARD LVCMOS33} [get_ports {bt_d[2]}]
-set_property -dict {PACKAGE_PIN A8  IOSTANDARD LVCMOS33} [get_ports {bt_d[3]}]
-set_property -dict {PACKAGE_PIN A9  IOSTANDARD LVCMOS33} [get_ports {bt_d[4]}]
-set_property -dict {PACKAGE_PIN B14 IOSTANDARD LVCMOS33} [get_ports {bt_d[5]}]
-set_property -dict {PACKAGE_PIN A14 IOSTANDARD LVCMOS33} [get_ports {bt_d[6]}]
-set_property -dict {PACKAGE_PIN E18 IOSTANDARD LVCMOS33} [get_ports {bt_d[7]}]
+## The BT.656 pins of the Radxa CM3 (the module's picture; pins as the MEGA65 top's radxacm3-bus.xdc):
+## inputs in every build, no pull (a module in the old one-HDMI mode drives them; in its own-HDMI mode
+## they are GPIO inputs with pull-down there).  Used only with X16_LINUX_FB=1
+## (k325t_x16_radxacm3_linuxfb.xdc: the bt_clk clock and its BUFG); otherwise they have no load.
+set_property -dict {PACKAGE_PIN C12 IOSTANDARD LVCMOS33 PULLTYPE NONE} [get_ports bt_clk]
+set_property -dict {PACKAGE_PIN A13 IOSTANDARD LVCMOS33 PULLTYPE NONE} [get_ports {bt_d[0]}]
+set_property -dict {PACKAGE_PIN B15 IOSTANDARD LVCMOS33 PULLTYPE NONE} [get_ports {bt_d[1]}]
+set_property -dict {PACKAGE_PIN B9  IOSTANDARD LVCMOS33 PULLTYPE NONE} [get_ports {bt_d[2]}]
+set_property -dict {PACKAGE_PIN A8  IOSTANDARD LVCMOS33 PULLTYPE NONE} [get_ports {bt_d[3]}]
+set_property -dict {PACKAGE_PIN A9  IOSTANDARD LVCMOS33 PULLTYPE NONE} [get_ports {bt_d[4]}]
+set_property -dict {PACKAGE_PIN B14 IOSTANDARD LVCMOS33 PULLTYPE NONE} [get_ports {bt_d[5]}]
+set_property -dict {PACKAGE_PIN A14 IOSTANDARD LVCMOS33 PULLTYPE NONE} [get_ports {bt_d[6]}]
+set_property -dict {PACKAGE_PIN E18 IOSTANDARD LVCMOS33 PULLTYPE NONE} [get_ports {bt_d[7]}]
 set_false_path -from [get_ports {bt_d[*]}]
-set_clock_groups -asynchronous -group [get_clocks bt_clk] -group [get_clocks {clk16 clk25 clk250 clk100 clkbr}]
 
 ## CPU side (clk16) <-> VERA (clk25): asynchronous by design (vera_cpu_port), bounded, data path only:
 ##  - strobe levels -> VERA's 3-FF synchroniser (ASYNC_REG); held address / data >= 62.5 ns before use

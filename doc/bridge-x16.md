@@ -11,12 +11,12 @@ repository and the X16 modules in `k325t/module/` here.
 
 | cmd | frame | X16 core |
 |---|---|---|
-| `01` STATUS | `01`, dummy, then STATUS bytes | 'M' 'e' ..., byte 52 = core id 5, X16 bytes 60..219 below |
+| `01` STATUS | `01`, dummy, then STATUS bytes | 'M' 'e' ..., byte 51 = capabilities, byte 52 = core id 5, X16 bytes 60..219 below |
 | `10`-`15` SD | as in the harness | SD card emulator on VERA's SPI pins: SD_PUT `10`, SD_GET `11`, SD_WACK `12`, read error `13`, SD_PREF `14`, SD_INVAL `15` |
 | `16` SD_WNAK | `16` | the server refuses the captured write block (see "Refused writes") |
 | `30` INPUT | as in the harness | ctrl b0 = hold the machine in reset; ctrl b1 = NMI button (one NMI per rising edge) |
 | `60` IPROG | as in the harness | core switching |
-| `70` VIDEO | ctrl byte | b0 = show the module's BT.656 picture instead of the X16's (in VERA's timing), b1 / b2 = the receiver's capture edge / chroma order |
+| `70` VIDEO | ctrl byte | only in a build with `X16_LINUX_FB=1`: b0 = show the module's BT.656 picture instead of the X16's (in VERA's timing), b1 / b2 = the receiver's capture edge / chroma order.  The default build accepts and ignores it (STATUS 59 still echoes it) |
 | `90` CORE_PUT | `90`, len_hi, len_lo, len bytes (1..2047) | one mailbox frame; committed when exactly len bytes arrived and a slot was free; send only while STATUS 61 > 0 |
 
 ## CORE_PUT sub-commands (first payload byte)
@@ -30,25 +30,29 @@ repository and the X16 modules in `k325t/module/` here.
 | `05` PADS | present mask, then 4 x 2 bytes little endian (bits 0..11: B Y Select Start Up Down Left Right A X L R, 1 = pressed) | SNES pad state (levels) |
 | `06` NV_WRITE | first address, bytes | preloads the RTC's 64-byte SRAM (use while the machine is held, before the KERNAL reads its profile) |
 | `07` NV_CLEAR | - | clears the NVRAM dirty flag |
-| `08` RAM_WRITE | addr[23:16] addr[15:8] addr[7:0], data | RAM bytes, taken only while the CPU is halted: 0x00000-0x09EFF low RAM, 0x10000 + bank x 0x2000 + offset banked RAM |
+| `08` RAM_WRITE | addr[23:16] addr[15:8] addr[7:0], data | RAM bytes, taken only while the CPU is halted: 0x00000-0x09EFF low RAM, 0x10000 + bank x 0x2000 + offset banked RAM (1 MB build: banks 128 and above are dropped) |
 | `09` HALT | bit 0 | 1 = stop the CPU at its next opcode fetch (STATUS 60 b7 shows it), 0 = continue |
 | `0A` PEEK | addr_hi addr_lo | copy 64 bytes of low RAM from addr into STATUS 156..219 (interface version 5) |
 
 ## STATUS bytes of the X16 core
 
+Byte 51 (common header, the same meaning in every core): core capabilities.  b7 = 1: the byte is valid
+(older bitstreams read 0x00); b0 = 1: the bitstream has the Linux picture (VIDEO `70` b0 switches the
+HDMI output to it); b6..b1 reserved, 0.  The X16 core: 0x80 by default, 0x81 with `X16_LINUX_FB=1`.
+
 | byte | content |
 |---|---|
-| 60 | b0 toggles on every power-off request (SMC `$01 $00`), b1 toggles on every SMC reset request, b2 NVRAM dirty, b3 ROM valid (a whole 256 KB ROM since the last load began at address 0; kept across machine resets), b4 machine in reset, b5 waiting for the first ROM, b6 the module's picture shown, b7 CPU halted |
+| 60 | b0 toggles on every power-off request (SMC `$01 $00`), b1 toggles on every SMC reset request, b2 NVRAM dirty, b3 ROM valid (a whole 256 KB ROM since the last load began at address 0; kept across machine resets), b4 machine in reset, b5 waiting for the first ROM, b6 the module's picture shown (0 without the picture), b7 CPU halted |
 | 61 | mailbox slots free (0..2) |
 | 62 | SMC activity LED |
 | 63 | frames parsed (wraps) |
 | 64 | 'X' |
-| 65 | interface version: 2 ROM / keys / mouse / RTC / NVRAM; 3 + halt / RAM write; 4 + SD_WNAK; 5 + RAM peek |
+| 65 | interface version: 2 ROM / keys / mouse / RTC / NVRAM; 3 + halt / RAM write; 4 + SD_WNAK; 5 + RAM peek; 6 + byte 51, banked RAM per build (1 MB by default) |
 | 66-67 | VSYNC count |
 | 68-70 | ROM bytes of the last load |
 | 71 | dropped bytes / unknown sub-commands (wraps) |
 | 72-135 | the RTC's 64-byte SRAM (rescanned continuously: read twice and compare) |
-| 136-139 | Linux picture receiver diagnostics |
+| 136-139 | Linux picture receiver diagnostics (0 without the picture) |
 | 152-153 | address of the last PEEK |
 | 154 | peek count: advances when 156..219 hold the 64 bytes from that address |
 | 156-219 | the peeked bytes (0 from $9F00 on) |

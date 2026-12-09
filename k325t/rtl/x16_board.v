@@ -20,19 +20,27 @@
 //       b5 waiting for the first ROM load (after configuration), b6 Linux picture shown (VIDEO b0),
 //       b7 CPU halted (mailbox 09 HALT; RAM_WRITE frames act only then)
 //   61  mailbox slots free (0..2)        62  SMC activity LED ($05)        63  frames parsed (wraps)
-//   64  'X'   65  interface version 5 (2: top 3; 3: + halt / RAM write, b7; 4: + SD_WNAK 0x16;
-//       5: + RAM peek, mailbox 0A)    66-67  VSYNC count    68-70  ROM bytes    71  dropped
+//   64  'X'   65  interface version 6 (2: top 3; 3: + halt / RAM write, b7; 4: + SD_WNAK 0x16;
+//       5: + RAM peek, mailbox 0A; 6: + STATUS 51 capabilities, banked RAM per build: 1 MB without
+//       LINUX_FB)    66-67  VSYNC count    68-70  ROM bytes    71  dropped
+//   51 (common header, rk_bridge port caps, a constant): b7 = 1 byte valid, b0 = 1 Linux picture present (LINUX_FB)
 //   72..135  NVRAM shadow (64 bytes, rescanned continuously: read twice and compare)
-//   136..139 linux_fb diagnostics (frames | lines(12) | flags(4) | px/line(11:4)), 140..151 0
+//   136..139 linux_fb diagnostics (frames | lines(12) | flags(4) | px/line(11:4); 0 without LINUX_FB), 140..151 0
 //   152..153 peek address (echo of the last mailbox 0A PEEK), 154 peek count (+1 when 156..219 hold
 //            the 64 bytes from that address; wraps), 155 0, 156..219 the bytes (low RAM $0000-$9EFF;
 //            addresses from $9F00 on read 0).  They come from a shadow of low RAM kept here from the
 //            CPU's writes and the bridge's RAM_WRITE port (both start all zero, like sys/'s RAM, and
 //            no other agent writes low RAM), so a peek never touches the running machine.
-// Linux picture (top 3): the module's 720x576 BT.656 picture in its own buffer (linux_fb_x16),
-// cropped to the centre 640x480 (40 px cut left / right, 48 lines top / bottom) and shown in
-// VERA's frame instead of the X16's picture while VIDEO b0 = 1; VERA's timing never changes.
+// Linux picture (top 3, LINUX_FB = 1 only): the module's 720x576 BT.656 picture in its own buffer
+// (linux_fb_x16, 104 RAMB36), cropped to the centre 640x480 (40 px cut left / right, 48 lines top /
+// bottom) and shown in VERA's frame instead of the X16's picture while VIDEO b0 = 1; VERA's timing never
+// changes.  LINUX_FB = 0 (default): no picture buffer, bt_clk / bt_d unused, VIDEO is accepted and
+// ignored (STATUS 59 still echoes it, 60 b6 and 136..139 read 0); the freed block RAM holds 1 MB of
+// banked RAM (128 banks; banks 128-255 are open bus as in the official emulator).
 module x16_board #(
+    parameter LINUX_FB      = 0,            // 1: the Linux picture (linux_fb_x16) as in t3h
+    parameter RAM_BANKS     = LINUX_FB ? 64 : 128,
+    parameter HIRAM_OPEN    = LINUX_FB ? 0 : 1,
     parameter ROM_PRELOADED = 0,
     parameter ROM_HEX       = ""            // simulation only: ROM image in the bitstream / model
 ) (
@@ -136,7 +144,7 @@ module x16_board #(
     wire       smc_poweroff, smc_reset_req, rtc_nv_dirty;
     wire [7:0] smc_led;
 
-    x16_sys #(.ROM_BANKS(16), .ROM_HEX(ROM_HEX), .RAM_BANKS(64), .MIX_SHIFT(3)) sys(
+    x16_sys #(.ROM_BANKS(16), .ROM_HEX(ROM_HEX), .RAM_BANKS(RAM_BANKS), .HIRAM_OPEN(HIRAM_OPEN), .MIX_SHIFT(3)) sys(
         .clk16(clk16), .clk25(clk25), .reset_in(machine_reset),
         .rom_we(rom_we), .rom_addr(rom_addr), .rom_data(rom_data),
         .vid_r(vr), .vid_g(vg), .vid_b(vb), .vid_hs(vhs), .vid_vs(vvs), .vid_de(vde),
@@ -204,12 +212,21 @@ module x16_board #(
     // ------------------------------------------------------------------ the module's picture (VIDEO b0)
     wire [7:0]  video_sel;
     wire [31:0] lf_diag;
-    linux_fb_x16 linuxfb (
-        .bt_clk(bt_clk), .bt_d(bt_d), .clk(clk25),
-        .show_linux(video_sel[0]), .cap_rise(video_sel[1]), .cap_uv(video_sel[2]), .diag(lf_diag),
-        .in_de(c_de), .in_hs(c_hs), .in_vs(c_vs), .in_r(c_r), .in_g(c_g), .in_b(c_b),
-        .out_de(hdmi_de), .out_hs(hdmi_hs), .out_vs(hdmi_vs), .out_r(hdmi_r), .out_g(hdmi_g), .out_b(hdmi_b),
-        .linux_locked());
+    wire        lf_shown;
+    generate if (LINUX_FB) begin : g_linuxfb
+        linux_fb_x16 linuxfb (
+            .bt_clk(bt_clk), .bt_d(bt_d), .clk(clk25),
+            .show_linux(video_sel[0]), .cap_rise(video_sel[1]), .cap_uv(video_sel[2]), .diag(lf_diag),
+            .in_de(c_de), .in_hs(c_hs), .in_vs(c_vs), .in_r(c_r), .in_g(c_g), .in_b(c_b),
+            .out_de(hdmi_de), .out_hs(hdmi_hs), .out_vs(hdmi_vs), .out_r(hdmi_r), .out_g(hdmi_g), .out_b(hdmi_b),
+            .linux_locked());
+        assign lf_shown = video_sel[0];
+    end else begin : g_nolinuxfb                 // VERA's picture straight through; VIDEO ignored
+        assign hdmi_de = c_de; assign hdmi_hs = c_hs; assign hdmi_vs = c_vs;
+        assign hdmi_r = c_r; assign hdmi_g = c_g; assign hdmi_b = c_b;
+        assign lf_diag = 32'd0;
+        assign lf_shown = 1'b0;
+    end endgenerate
 
     // ------------------------------------------------------------------ NVRAM shadow (STATUS 72..135)
     reg  [5:0] nv_scan = 6'd0;
@@ -254,7 +271,7 @@ module x16_board #(
         vs_d <= c_vs;
         if (c_vs && !vs_d) vsync_count <= vsync_count + 16'd1;
     end
-    wire [7:0] flags = {cpu_halted, video_sel[0], rom_wait, machine_reset, rom_valid, rtc_nv_dirty, st_resetreq, st_poweroff};
+    wire [7:0] flags = {cpu_halted, lf_shown, rom_wait, machine_reset, rom_valid, rtc_nv_dirty, st_resetreq, st_poweroff};
 
     rk_bridge_x16 bridge(
         .clk(clkbr), .cpuclk(clk100),
@@ -266,8 +283,8 @@ module x16_board #(
         .wbuf_we(wbuf_we), .wbuf_addr(wbuf_addr), .wbuf_data(wbuf_data),
         .ctrl(ctrl),
         .video_diag({flags, {4'd0, mb_free}, smc_led, mb_frames}),
-        .video_diag2({8'h58, 8'h05, vsync_count, 4'd0, rom_bytes, mb_dropped}),
-        .video_sel(video_sel), .core_stat({nv_flat, lf_diag, 96'd0}), .core_stat2(pk_flat),
+        .video_diag2({8'h58, 8'h06, vsync_count, 4'd0, rom_bytes, mb_dropped}),
+        .video_sel(video_sel), .core_stat({nv_flat, lf_diag, 96'd0}), .core_stat2(pk_flat), .caps(LINUX_FB ? 8'h81 : 8'h80),
         .iprog_toggle(iprog_toggle), .iprog_addr(iprog_addr),
         .flash_active(flash_active), .flash_sck(flash_sck), .flash_cs_n(flash_cs_n), .flash_mosi(flash_mosi),
         .flash_miso(flash_miso),

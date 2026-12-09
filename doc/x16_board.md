@@ -5,7 +5,7 @@
 `k325t/rtl/k325t_x16_top.v` = `k325t/rtl/x16_board.v` + MMCMs + HDMI encoder / serialisers + ICAPE2
 (warm boot into another flash slot).  `x16_board.v` holds the machine (`sys/x16_sys.v`), the bridge to
 the Linux module, the SD card emulator, the CORE_PUT mailbox, the 48 kHz audio path, the low-RAM copy
-for the peek and the module's picture.
+for the peek and, as a build option, the module's picture.
 
 | block | source | notes |
 |---|---|---|
@@ -14,12 +14,12 @@ for the peek and the module's picture.
 | YM2151 | `sys/third_party/ikaopm/` | 3.579545 MHz phase-accumulator enable |
 | VIA 6522 x 2 | `sys/third_party/via6522/` | |
 | SMC, RTC (MCP7940N, 64 B SRAM), I2C | `sys/x16_smc.v`, `sys/x16_rtc.v`, `sys/x16_i2c_slave.v` | register models; keys, mouse, pads, time and the saved SRAM come from the module |
-| memory, decode, wait states, audio mix | `sys/x16_sys.v`, `sys/x16_audio_mix.v` | 256 KB ROM (16 banks, loaded by the module), 40 KB low RAM, 512 KB banked RAM; the YM's 55,930 Hz converted to VERA's 48,828 Hz by a polyphase filter |
+| memory, decode, wait states, audio mix | `sys/x16_sys.v`, `sys/x16_audio_mix.v` | 256 KB ROM (16 banks, loaded by the module), 40 KB low RAM, 1 MB banked RAM (512 KB with the module's picture); the YM's 55,930 Hz converted to VERA's 48,828 Hz by a polyphase filter |
 | SD card | `k325t/vhdl/sd_emu.vhdl` | SPI-mode SDHC emulator on VERA's SPI pins; the module serves the sectors |
 | bridge | `k325t/vhdl/rk_bridge.vhdl`, `k325t/rtl/rk_bridge_x16.vhdl` | SPI link to the module (`doc/bridge-x16.md`); configuration-flash pass-through (STARTUPE2) |
 | mailbox | `k325t/rtl/x16_mailbox.v` | CORE_PUT frames into ROM, keys, mouse, RTC, pads, NVRAM, RAM, halt, peek |
 | audio out | `k325t/rtl/x16_audio_out.v`, `k325t/rtl/audio_48k.v`, `k325t/rtl/x16_limiter.v` | resampled to 48 kHz for HDMI by a polyphase filter, then the emulator's output limiter (-1 dBFS ceiling) on the 48 kHz samples |
-| module's picture | `k325t/rtl/linux_fb_x16.v`, `k325t/rtl/bt656_video.v` | 720x576 BT.656 input, the centre 640x480 shown in VERA's frame on request |
+| module's picture (only with `X16_LINUX_FB=1`) | `k325t/rtl/linux_fb_x16.v`, `k325t/rtl/bt656_video.v` | 720x576 BT.656 input, the centre 640x480 shown in VERA's frame on request |
 
 Clocks:
 
@@ -32,7 +32,9 @@ Clocks:
 | clkbr | 162.5 MHz (second MMCM) | bridge SPI front end |
 
 Crossings and constraints: `k325t/xdc/k325t_x16_radxacm3.xdc` (pins for the Radxa CM3 carrier, HDMI on
-J11 through a Sipeed DVI Pmod).
+J11 through a Sipeed DVI Pmod); `k325t/xdc/k325t_x16_radxacm3_linuxfb.xdc` adds the BT.656 clock with
+`X16_LINUX_FB=1`.  The nine BT.656 pins are inputs without a pull in both builds (a module in the
+one-HDMI mode still drives them).
 
 Machine reset (bridge INPUT ctrl b0, SW3, an SMC reset request, and the wait for the ROM after
 configuration), compared with x16-emulator r49's `machine_reset`:
@@ -66,13 +68,19 @@ with linear interpolation between them; coefficient ROMs `sys/x16_ym_fir_rom.v` 
   48 kHz samples, after the resampler: a band-limited resampler rebuilds peaks between samples, so a
   limiter before it would let the output exceed the ceiling (full scale on square-wave material).
 
-Block RAM: 380 of 445 RAMB36 tiles.  The banked RAM is 512 KB (`RAM_BANKS` = 64): with the module's
-picture buffer (104 RAMB36) a larger RAM does not fit.
+Banked RAM and block RAM:
+- The default build has no module picture and 1 MB of banked RAM (`RAM_BANKS` = 128): 404 of 445 RAMB36
+  tiles.  Banks 128-255 behave as in x16-emulator with `-ram 1024`: reads return the address high byte
+  ($A0-$BF), writes are ignored.  The KERNAL counts 128 banks: `1024K HIGH RAM` in the banner, MEMTOP
+  with carry set returns A = 128.
+- `X16_LINUX_FB=1` brings back the module's picture (buffer: 104 RAMB36) with 512 KB (`RAM_BANKS` = 64,
+  banks aliased modulo 64): 380 tiles.
+- 41 tiles are left over in the default build.  They do not hold 2 MB (256 more are needed).
 
 ## Bridge interface
 
 `doc/bridge-x16.md`: frames, CORE_PUT sub-commands, STATUS bytes, refused writes (SD_WNAK), RAM peek,
-reset.  Interface version (STATUS 65): 5.
+reset.  Interface version (STATUS 65): 6; STATUS 51 = capabilities (0x80: no module picture, 0x81: with it).
 
 ## Simulation
 
@@ -85,6 +93,10 @@ sim/x16b/build.sh
 X16B_ROM=<rom.bin> X16B_SD=sim/out/card.img X16B_FAST=1 sim/out/x16b/obj/Vx16_sys
 ```
 
+`build.sh` builds the default board; `X16B_LINUX_FB=1` the one with the module's picture; `X16B_GEN`
+passes more parameters (for the controls, e.g. `"-GRAM_BANKS=64"`); `X16B_TAG=<name>` builds into
+`sim/out/x16b_<name>/`.
+
 The bench plays the Linux module over the real SPI bridge: it loads the ROM in CORE_PUT frames, serves
 the SD emulator's sectors from the card image, and types through KEYS frames.  It ends with
 `X16B SIM PASS (0 failures)`.
@@ -92,7 +104,8 @@ the SD emulator's sectors from the card image, and types through KEYS frames.  I
 | mode (environment) | checks |
 |---|---|
 | default | boot, `PRINT 6*7`, `DOS"$"`, SAVE / LOAD / LIST, BSAVE of 39,680 bytes + BVERIFY, MD / R / S, all again after a reset, then the `X16B_FAST` steps |
-| `X16B_FAST=1` | boot, `DOS"$"`, reset during a program, NVRAM, pads, x16prg, NMI, the module's picture (23 checks) |
+| `X16B_FAST=1` | boot, `DOS"$"`, reset during a program, NVRAM, pads, x16prg, NMI, the module's picture (with `X16B_LINUX_FB=1`; without it: VIDEO changes nothing) |
+| `X16B_RAM=1` | banked RAM: the banner, MEMTOP, `sim/x16b/ramtest.asm` (every byte of banks 0..127 holds its own bank's pattern; banks 128..255 open bus before and after a write), BASIC `BANK` / `PEEK`.  Failing controls: `X16B_GEN="-GRAM_BANKS=64"`, `"-GRAM_BANKS=64 -GHIRAM_OPEN=0"`, `"-GHIRAM_OPEN=0"` |
 | `X16B_NAK_ONLY=1` | refused writes: a data block and a last write refused, error and READY within about a second, card usable without a reset |
 | `X16B_PEEK=1` | RAM peek: CPU and RAM_WRITE writes visible, no halt, live values |
 | `X16B_VRESET=1` | reset out of a VERA FX state |
@@ -114,23 +127,26 @@ first, fails), `sim/m1/` (milestone 1, `doc/m1.md`).
 Vivado 2025.2.1, non-project Tcl flow, from the repository root:
 
 ```
-TCL=build_x16.tcl k325t/build.sh x16_k325t_radxacm3
+X16_IMPL=explore X16_PLACE=ExtraTimingOpt TCL=build_x16.tcl k325t/build.sh x16_k325t_radxacm3
 ```
+
+`X16_LINUX_FB=1` builds the variant with the module's picture and 512 KB of banked RAM.
 
 - `VIVADO` = path of the vivado binary (default `~/Xilinx/2025.2.1/Vivado/bin/vivado`);
   `VIVADO_THREADS` (default 4).  The script waits while the 1-minute load average is 13 or more or
   6 or more Vivado processes run, then builds at nice 19.
 - Result: `build/bit/x16_k325t_radxacm3.bit` plus the reports (`_util.rpt`, `_timing.rpt`, ...) and
   the Vivado log next to it (`BITDIR` moves them).  About 10 minutes.
-- Expected result (the build in flash on the test board; rebuilt from a fresh clone of this repository
-  with the same configuration data): 9,327 LUTs, 9,005 registers,
-  380 / 445 RAMB36 tiles, 13 DSP48, 0 critical warnings, all timing met: clkbr +0.186 ns, clk100
-  +5.178 ns, clk16 +43.682 ns, clk25 +27.224 ns, clk250 +2.142 ns, hold +0.030 ns.  The `.bit` file is
-  5,328,214 bytes; its configuration data (the 'e' field, 5,328,072 bytes) has md5
-  `3e502ab9d2c4ac002ad200c8d0a4f286` (only the header's date and time differ between builds).  Another
-  Vivado version or thread count may place differently.  The default implementation flow gave the
-  bridge clock the largest margin of nine runs (+0.009 to +0.186 ns): the build script's `X16_IMPL=explore`
-  and `X16_PLACE=<directive>` select the others.
+- Expected result (default build; rebuilt from a fresh clone of this repository with the same
+  configuration data): 8,494 LUTs, 8,347 registers, 404 / 445 RAMB36 tiles, 12 DSP48, 0 critical
+  warnings, all timing met: clkbr +0.315 ns, clk100 +5.527 ns, clk16 +39.241 ns, clk25 +26.939 ns,
+  clk250 +1.713 ns, hold +0.038 ns.  The `.bit` file is 5,250,174 bytes; its configuration data (the
+  'e' field, 5,250,032 bytes) has md5 `d5f293f85196e603fff9ada848a8cd85` (only the header's date and
+  time differ between builds).  Another Vivado version or thread count may place differently.  The
+  bridge clock's margin depends on the placement: the default flow misses it at 91 % block RAM use
+  (-0.165 ns); of five implementations the command above gave the most (Explore +0.020, Explore +
+  ExtraNetDelay_high +0.081 ns).
+- `<name>_io.rpt` lists the pins (the BT.656 pins: inputs, no pull).
 
 To the board (tools of the harness repository):
 1. JTAG first: `scripts/program.sh build/bit/x16_k325t_radxacm3.bit` (into SRAM; lost at power-off).
@@ -154,7 +170,8 @@ monitor.
    work without a reset; `DOS"S:T1.PRG"`.
 4. Resets out of a demo that uses VERA FX (Second Reality X16, 60 s or more after RUN), 5 times, and
    out of titles with bitmap / tiles / sprites: banner, `PRINT 6*7` -> 42, `POKE 1100,42` then
-   `x16peek 044c` -> 2a, no sound left.  With `view linux` shown, a reset does not disturb that picture.
+   `x16peek 044c` -> 2a, no sound left.  With `view linux` shown (`X16_LINUX_FB=1` build), a reset does
+   not disturb that picture.
 5. `x16state` at READY -> `input`, in a running loop -> `running`; `x16peek` while the loop counts
    (values change, the CPU is not halted).
 6. `x16card mkdir` / `put` / `ls` / `get` / `rm` with a name containing blanks.
@@ -167,10 +184,15 @@ monitor.
    itself) show no folded lines above -60 dB re the tone.
 10. Core switches MEGA65 <-> X16, 10 times: X16 at READY each time.
 11. `m65flash.py id` while this core runs -> 01 60 18.
+12. Banked RAM (default build): banner `1024K HIGH RAM`; `POKE 783,1:SYS $FF99:PRINT PEEK(780)` -> 128;
+    `sim/x16b/ramtest.asm` assembled as a PRG at $0400, `x16prg` + `SYS 1024`, then `x16peek 0700 7` ->
+    `00 00 00 00 00 00 a5`; `BANK 200:PRINT PEEK($A000);PEEK($BF80)` -> 160 191.
+13. Default build: `view linux` leaves the X16's picture on this HDMI output; STATUS 51 = 0x80.
 
 ## Known limits
 
-- 512 KB banked RAM (block RAM budget with the module's picture).
+- The module's picture on this HDMI output only in the `X16_LINUX_FB=1` build, which has 512 KB of
+  banked RAM (block RAM budget).
 - A refused card write that is the last write of a DOS operation is reported by the next command that
   touches the card (`doc/bridge-x16.md`).
 - VRAM keeps its contents across a reset (the emulator randomises it).

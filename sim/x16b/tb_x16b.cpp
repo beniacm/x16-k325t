@@ -277,6 +277,22 @@ static bool wait_text(const char *p, int n, double max_s) {
     return false;
 }
 
+// sim/x16b/ramtest.asm assembled (acme 0.97, 254 bytes at $0400): banked RAM test, results at $0700
+static const uint8_t ramtest[] = {
+    0x78,0xA5,0x00,0x48,0xA2,0x07,0x9E,0x00,0x07,0xCA,0x10,0xFA,0x64,0x00,0x64,0x30,0x64,0x32,0xA9,0xA0,
+    0x85,0x31,0xA9,0x10,0x85,0x33,0xA2,0x20,0xA0,0x00,0xB1,0x30,0x91,0x32,0xC8,0xD0,0xF9,0xE6,0x31,0xE6,
+    0x33,0xCA,0xD0,0xF2,0x64,0x34,0xA5,0x34,0x85,0x00,0xA9,0xA0,0x85,0x31,0xA0,0x00,0x98,0x18,0x65,0x31,
+    0x45,0x34,0x91,0x30,0xC8,0xD0,0xF5,0xE6,0x31,0xA5,0x31,0xC9,0xC0,0xD0,0xEB,0xE6,0x34,0xA5,0x34,0xC9,
+    0x80,0xD0,0xDB,0xA9,0x80,0x85,0x34,0xA5,0x34,0x85,0x00,0xAD,0x00,0xA0,0xC9,0xA0,0xD0,0x21,0xAD,0x80,
+    0xBF,0xC9,0xBF,0xD0,0x1A,0xA9,0x5A,0x8D,0x00,0xA0,0xAD,0x00,0xA0,0xC9,0xA0,0xD0,0x0E,0xA9,0xC3,0x8D,
+    0x80,0xBF,0xAD,0x80,0xBF,0xC9,0xBF,0xD0,0x02,0x80,0x0F,0xEE,0x04,0x07,0xAD,0x04,0x07,0xC9,0x01,0xD0,
+    0x05,0xA5,0x34,0x8D,0x05,0x07,0xE6,0x34,0xD0,0xC1,0x64,0x34,0xA5,0x34,0x85,0x00,0xA9,0xA0,0x85,0x31,
+    0xA0,0x00,0x98,0x18,0x65,0x31,0x45,0x34,0xD1,0x30,0xD0,0x15,0xC8,0xD0,0xF3,0xE6,0x31,0xA5,0x31,0xC9,
+    0xC0,0xD0,0xE9,0xE6,0x34,0xA5,0x34,0xC9,0x80,0xD0,0xD9,0x80,0x17,0xEE,0x00,0x07,0xD0,0x03,0xEE,0x01,
+    0x07,0xAD,0x03,0x07,0xD0,0xDE,0xEE,0x03,0x07,0xA5,0x34,0x8D,0x02,0x07,0x80,0xD4,0x64,0x00,0xA9,0x10,
+    0x85,0x31,0xA9,0xA0,0x85,0x33,0xA2,0x20,0xA0,0x00,0xB1,0x30,0x91,0x32,0xC8,0xD0,0xF9,0xE6,0x31,0xE6,
+    0x33,0xCA,0xD0,0xF2,0x68,0x85,0x00,0xA9,0xA5,0x8D,0x06,0x07,0x58,0x60};
+
 static void nv_preload_test() {
         printf("step 6b: NVRAM preload read by the KERNAL: invalid data -> rewritten, the saved profile -> kept\n");
     {
@@ -325,6 +341,11 @@ int main(int argc, char **argv) {
     check(st[0] == 'M' && st[1] == 'e' && st[52] == 5, "bridge answers, core id 5");
     check((st[60] & 0x30) == 0x30 && st[64] == 'X' && st[65] >= 3, "machine held: waiting for a ROM; X16 status v3+");
     const int ifver = st[65];
+    const int caps = st[51];                             // STATUS 51: b7 valid, b0 Linux picture (interface v6)
+    const bool has_lfb = !(caps & 0x80) || (caps & 0x01);
+    printf("  STATUS 51 capabilities %02x (%s), interface version %d\n", caps,
+           !(caps & 0x80) ? "not reported: an older bitstream" : (caps & 1) ? "Linux picture" : "no Linux picture", ifver);
+    if (ifver >= 6) check((caps & 0xFE) == 0x80, "STATUS 51: b7 = 1 (valid), b6..b1 = 0");
     input_frame(0x01);                                    // hold the machine (as m65d at core start)
     core_put({0x04, 0x56, 0x34, 0x12, 0x05, 0x04, 0x12, 0x26});   // RTC: Fri 2026-12-04 12:34:56
     double t0 = now_s();
@@ -349,6 +370,49 @@ int main(int argc, char **argv) {
     printf("  t = %.3f s, SD reads %lu writes %lu\n", now_s(), sd_reads, sd_writes); dump(s);
     check(ready && count(s, "BASIC V2") >= 1, "banner and READY.");
 
+    if (getenv("X16B_RAM")) {                            // banked RAM: size, distinct banks, unfitted banks
+        const int nb = getenv("X16B_EXPECT_BANKS") ? atoi(getenv("X16B_EXPECT_BANKS")) : 128;
+        printf("step M: banked RAM, %d banks expected (%dK HIGH RAM); banks %d-255 open bus as the emulator\n", nb, nb * 8, nb);
+        char want[40]; snprintf(want, sizeof want, "%dK HIGH RAM", nb * 8);
+        check(count(s, want) == 1, "the KERNAL's banner shows the expected banked RAM size");
+        type_text("POKE 783,1:SYS $FF99:PRINT PEEK(780)\r");          // MEMTOP with carry set: A = banks
+        run_service(300e6);
+        auto sm = screen(); dump(sm);
+        char wb[16]; snprintf(wb, sizeof wb, " %d", nb & 255);
+        int nl = 0; for (auto &l : sm) if (l == wb) nl++;
+        check(nl == 1, "MEMTOP (carry set) returns the bank count in A");
+        auto halt = [&](int on) {
+            core_put({0x09, (uint8_t)on});
+            for (int i = 0; i < 100; i++) { run_ns(500000); if (((status()[60] & 0x80) != 0) == (on != 0)) break; }
+        };
+        halt(1);
+        for (size_t a = 0; a < sizeof ramtest; a += 64) {
+            std::vector<uint8_t> f = {0x08, 0x00, (uint8_t)((0x400 + a) >> 8), (uint8_t)(0x400 + a)};
+            f.insert(f.end(), ramtest + a, ramtest + std::min(sizeof ramtest, a + 64)); core_put(f); run_ns(100000);
+        }
+        halt(0);
+        type_text("CLS\r"); run_service(100e6);
+        double t0m = now_s();
+        type_text("SYS 1024\r");
+        bool done = false;
+        while (now_s() < t0m + 12.0) {
+            run_service(100e6);
+            if (R->x16_board__DOT__sys__DOT__lowram[0x706] == 0xA5 && count(screen(), "READY.", 2)) { done = true; break; }
+        }
+        auto L = [&](int i) { return (int)R->x16_board__DOT__sys__DOT__lowram[0x700 + i]; };
+        printf("  ramtest after %.2f s: fitted errors %d (first bad bank %d, flag %d), unfitted banks failing %d (first %d), done %02x\n",
+               now_s() - t0m, L(0) | L(1) << 8, L(2), L(3), L(4), L(5), L(6));
+        check(done, "the RAM test ran to its end and BASIC is back at READY.");
+        check(done && L(0) == 0 && L(1) == 0 && L(3) == 0, "banks 0..N-1: every byte holds its own pattern (banks distinct, 64-127 not aliased)");
+        check(done && L(4) == 0, "banks N..255: open bus ($A0 / $BF) before and after a write; writes land nowhere");
+        type_text("BANK 200:PRINT PEEK($A000);PEEK($BF80)\r"); run_service(300e6);
+        type_text("BANK 1:POKE $A000,77:PRINT PEEK($A000)\r"); run_service(300e6);
+        sm = screen(); dump(sm);
+        check(count(sm, " 160  191") == 1, "BASIC: bank 200 reads open bus (160, 191)");
+        check(count(sm, " 77") == 1, "BASIC: bank 1 keeps a POKE");
+        printf("X16B SIM %s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
+        return fails ? 1 : 0;
+    }
     if (getenv("X16B_INSERT")) {                         // the PC Insert key (IBM 75) on the X16's editor
         printf("step I: ABC, cursor left twice, Insert, then Shift+Backspace\n");
         type_text("ABC");
@@ -900,30 +964,49 @@ int main(int argc, char **argv) {
         check(count(sn, " 2"), "two presses of the NMI button: the NMI vector ran twice (PEEK(1280) = 2)");
     }
 
-    printf("step 8: the Linux picture (VIDEO b0) over VERA's 640x480\n");
-    auto d = status();
-    printf("  linux_fb diag: frames %u, lines %u, flags %x\n", d[136], (d[137] << 4) | (d[138] >> 4), d[138] & 15);
-    check(((d[137] << 4) | (d[138] >> 4)) == 576 && (d[138] & 1), "BT.656 test picture: 576 lines per frame, locked");
+    if (has_lfb && !getenv("X16B_NOFB_STEP")) {       // X16B_NOFB_STEP on a LINUX_FB=1 build: the control
+        printf("step 8: the Linux picture (VIDEO b0) over VERA's 640x480\n");
+        auto d = status();
+        printf("  linux_fb diag: frames %u, lines %u, flags %x\n", d[136], (d[137] << 4) | (d[138] >> 4), d[138] & 15);
+        check(((d[137] << 4) | (d[138] >> 4)) == 576 && (d[138] & 1), "BT.656 test picture: 576 lines per frame, locked");
+        spi({0x70, 0x01}); run_ns(25e6);
+        cap_on = true; cap_done = false; cap_y = -1;
+        while (!cap_done) run_ns(1e6);
+        int white = 0; bool corner_tl = true, corner_br = true, rest_black = true;
+        for (int y = 0; y < 480; y++) for (int x = 0; x < 640; x++) {
+            uint32_t p = cap[y * 640 + x];
+            bool w = p == 0xFFFFFF, expect = (x < 40 && y < 48) || (x >= 600 && y >= 432);
+            white += w;
+            if (expect && !w) { if (x < 40) corner_tl = false; else corner_br = false; }
+            if (!expect && p != 0) rest_black = false;
+        }
+        printf("  white pixels %d (expected 3840), (5,5) %06x (620,470) %06x (320,240) %06x\n", white, cap[5 * 640 + 5], cap[470 * 640 + 620], cap[240 * 640 + 320]);
+        check(corner_tl && corner_br && rest_black && white == 3840, "Linux picture: the buffer's centre 640x480, cut borders not shown");
+        check(status()[60] & 0x40, "STATUS 60 b6: Linux picture shown");
+        spi({0x70, 0x00}); run_ns(1e6);
+        cap_on = true; cap_done = false; cap_y = -1;
+        while (!cap_done) run_ns(1e6);
+        uint32_t bg = cap[240 * 640 + 320];
+        printf("  VIDEO 0: (320,240) %06x\n", bg);
+        check(bg != 0 && bg != 0xFFFFFF, "VIDEO b0 = 0: the X16's picture again");
+
+    } else {
+    printf("step 8: no Linux picture in this bitstream: VIDEO b0 accepted and ignored\n");
+    auto grab = [&]() { cap_on = true; cap_done = false; cap_y = -1; while (!cap_done) run_ns(1e6); return cap; };
+    auto v0 = grab();
     spi({0x70, 0x01}); run_ns(25e6);
-    cap_on = true; cap_done = false; cap_y = -1;
-    while (!cap_done) run_ns(1e6);
-    int white = 0; bool corner_tl = true, corner_br = true, rest_black = true;
-    for (int y = 0; y < 480; y++) for (int x = 0; x < 640; x++) {
-        uint32_t p = cap[y * 640 + x];
-        bool w = p == 0xFFFFFF, expect = (x < 40 && y < 48) || (x >= 600 && y >= 432);
-        white += w;
-        if (expect && !w) { if (x < 40) corner_tl = false; else corner_br = false; }
-        if (!expect && p != 0) rest_black = false;
-    }
-    printf("  white pixels %d (expected 3840), (5,5) %06x (620,470) %06x (320,240) %06x\n", white, cap[5 * 640 + 5], cap[470 * 640 + 620], cap[240 * 640 + 320]);
-    check(corner_tl && corner_br && rest_black && white == 3840, "Linux picture: the buffer's centre 640x480, cut borders not shown");
-    check(status()[60] & 0x40, "STATUS 60 b6: Linux picture shown");
+    auto v1 = grab(); auto d = status();
+    bool diag0 = true; for (int i = 136; i < 140; i++) diag0 &= d[i] == 0;
+    printf("  STATUS 59 = %02x, 60 = %02x, 136..139 = %02x %02x %02x %02x; (320,240) %06x / %06x\n", d[59], d[60],
+           d[136], d[137], d[138], d[139], v0[240 * 640 + 320], v1[240 * 640 + 320]);
+    check(d[59] == 0x01, "VIDEO 0x70 accepted (STATUS 59 echoes 01)");
+    check(!(d[60] & 0x40) && diag0, "STATUS 60 b6 = 0 and the picture diagnostics 136..139 = 0");
+    int ndiff = 0; for (int i = 0; i < 640 * 480; i++) ndiff += v1[i] != v0[i];
+    printf("  pixels different from the frame before VIDEO 1: %d (the cursor blinks: up to 64)\n", ndiff);
+    check(ndiff <= 64 && v1[240 * 640 + 320] == v0[240 * 640 + 320] && v0[240 * 640 + 320] != 0,
+          "VIDEO b0 = 1: the HDMI output keeps the X16's picture");
     spi({0x70, 0x00}); run_ns(1e6);
-    cap_on = true; cap_done = false; cap_y = -1;
-    while (!cap_done) run_ns(1e6);
-    uint32_t bg = cap[240 * 640 + 320];
-    printf("  VIDEO 0: (320,240) %06x\n", bg);
-    check(bg != 0 && bg != 0xFFFFFF, "VIDEO b0 = 0: the X16's picture again");
+    }
 
     printf("X16B SIM %s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
     m->final(); delete m;

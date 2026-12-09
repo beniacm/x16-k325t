@@ -15,7 +15,9 @@
 // $9F40-$9F41 YM2151 (A0 decoded, mirrored to $9F5F), other I/O open bus ($9F = address high byte,
 // as the emulator), $A000-$BFFF 8 KB window into banked RAM (RAM_BANKS x 8 KB, default 64 = 512 KB;
 // the bank number is taken modulo RAM_BANKS, so bank RAM_BANKS reads bank 0 as on the real 512 KB machine,
-// whose missing address lines mirror the RAM - the KERNAL counts banks by that wrap-around), $C000-$FFFF 16 KB window into ROM banks 0-31 (banks >= ROM_BANKS read as zero, banks
+// whose missing address lines mirror the RAM - the KERNAL counts banks by that wrap-around; HIRAM_OPEN = 1:
+// banks >= RAM_BANKS are open bus as in the official emulator - the KERNAL's test then stops at the first
+// bank that does not keep a written value, same count), $C000-$FFFF 16 KB window into ROM banks 0-31 (banks >= ROM_BANKS read as zero, banks
 // >= 32 are the cartridge space: open bus).
 //
 // Written for the x16-k325t project, 2026-12-04.  MIT licence (the third-party blocks keep theirs:
@@ -32,6 +34,9 @@ module x16_sys #(
                                          // 0: strobe in the second half, read data taken combinationally (sim only)
     parameter YM_IRQ      = 1,           // 1: YM2151 IRQ on the CPU IRQ line
     parameter RAM_BANKS   = 64,          // banked RAM: 64 (512 KB), 128 (1 MB) or 256 (2 MB) banks of 8 KB
+    parameter HIRAM_OPEN  = 0,           // banks >= RAM_BANKS: 0 = alias modulo RAM_BANKS (missing address lines),
+                                         // 1 = the official emulator's rule: reads return open bus (the address
+                                         // high byte, $A0-$BF), writes are ignored (memory.c, num_ram_banks)
     parameter MIX_SHIFT   = 3,           // audio gain 2^-MIX_SHIFT (3 = -18.06 dB: the linear mix never clips)
     parameter SMC_VER0    = 8'd47, SMC_VER1 = 8'd0, SMC_VER2 = 8'd0,
     parameter [31:0] YM_PHASE_INC = 32'd960880355   // round(3579545 / 16e6 * 2^32)
@@ -89,7 +94,8 @@ module x16_sys #(
     // repeated); cpu_halted = 1 while it is stopped there.  Everything else keeps running (VERA, VIAs and their
     // timers, YM, SMC, RTC); an IRQ / NMI that arrives is taken after the release.  While cpu_halted, ram_we
     // writes one byte per clk16: ram_waddr 0x00000-0x09EFF = low RAM $0000-$9EFF (RAM only: $0000 / $0001
-    // are not the bank registers), 0x10000 + bank * 0x2000 + offset = banked RAM (bank modulo RAM_BANKS).
+    // are not the bank registers), 0x10000 + bank * 0x2000 + offset = banked RAM (bank modulo RAM_BANKS;
+    // HIRAM_OPEN = 1: a bank >= RAM_BANKS is ignored).
     input  wire        cpu_halt,
     output wire        cpu_halted,
     input  wire        ram_we,
@@ -209,9 +215,12 @@ module x16_sys #(
     wire [HB+12:0] hiram_wa = port_high ? port_hi_off[HB+12:0] : hiram_a;
     wire  [7:0]    hiram_wd = port_high ? ram_wdata : cpu_do;
     reg  [7:0]  hiram_q;
+    // fitted: the bank exists (always with HIRAM_OPEN = 0: banks alias modulo RAM_BANKS)
+    wire           hiram_fit    = (HIRAM_OPEN == 0) || (ram_bank < RAM_BANKS);
+    wire           port_hi_fit  = (HIRAM_OPEN == 0) || (port_hi_off[20:13] < RAM_BANKS);
     always @(posedge clk16) begin
         if (cyc_mid) hiram_q <= hiram[hiram_a];
-        if (port_high || (wr_now && sel_hiram)) hiram[hiram_wa] <= hiram_wd;
+        if ((port_high && port_hi_fit) || (wr_now && sel_hiram && hiram_fit)) hiram[hiram_wa] <= hiram_wd;
     end
     // ROM: ROM_BANKS x 16 KB, loaded through rom_we (bridge) or ROM_HEX (simulation)
     localparam ROM_AW = (ROM_BANKS > 16) ? 19 : 18;
@@ -364,7 +373,7 @@ module x16_sys #(
         else if (sel_vera)      cpu_di = vera_q;
         else if (sel_ym)        cpu_di = ym_q;
         else if (sel_io)        cpu_di = 8'h9F;             // open bus
-        else if (sel_hiram)     cpu_di = hiram_q;
+        else if (sel_hiram)     cpu_di = hiram_fit ? hiram_q : a[15:8];   // unfitted bank: open bus
         else if (rom_bank_eff < 8'd32) cpu_di = rom_q;
         else                    cpu_di = a[15:8];           // cartridge space: open bus
     end
