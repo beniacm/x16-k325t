@@ -13,13 +13,13 @@ Not affiliated with the makers of the original machine; no logo of theirs is use
 
 | part | version |
 |---|---|
-| this repository | tag `rig-2026-12-06` |
-| harness, `rockchip/` daemons | https://github.com/beniacm/mega65-k325t-cm4 tag `rig-2026-12-06` (daemon files as in 2e2e40b) |
-| MEGA65 core (flash slot 0) | https://github.com/beniacm/mega65-core-k325t-cm4 built at 25f4cc1b5 (54 MHz clock switch); tag `rig-2026-12-06` (documentation and comments on top) |
+| this repository | tag `rig-2026-12-09` |
+| harness, `rockchip/` daemons | https://github.com/beniacm/mega65-k325t-cm4 tag `rig-2026-12-09` |
+| MEGA65 core (flash slot 0) | https://github.com/beniacm/mega65-core-k325t-cm4 built at e885bf3f3 (54 MHz clock switch, no module picture); tag `rig-2026-12-09` (documentation on top) |
 | ROM | release R49 of https://github.com/X16Community/x16-rom, `rom.bin` (256 KB), not included |
-| bitstream | built from this repository as in `doc/x16_board.md` ("Build"): configuration data md5 3e502ab9d2c4ac002ad200c8d0a4f286 (not included) |
-| bridge interface version | 5 (STATUS 65) |
-| daemon files (md5 prefixes, harness 2e2e40b) | m65d.py c4f03987, m65io.c 3d567120, m65input.py 7f0e8399, m65kbdmap.py 0f767c84, m65x16.py 9b59f857, m65x16card.py decb1927, x16/x16part.py a354bfd8 |
+| bitstream | built from this repository as in `doc/x16_board.md` ("Build"): configuration data md5 d5f293f85196e603fff9ada848a8cd85 (not included) |
+| bridge interface version | 6 (STATUS 65); capabilities byte STATUS 51 = 0x80 (no module picture) |
+| daemon files (md5 prefixes, harness tag) | m65d.py 61f5b13f, m65io.c 3d567120, m65input.py 7f0e8399, m65kbdmap.py 9081578f, m65x16.py 9b59f857, m65x16card.py decb1927, x16/x16part.py a354bfd8 |
 
 ## Measured on the board (one K325T + Radxa CM3, December 2026)
 
@@ -41,6 +41,9 @@ Not affiliated with the makers of the original machine; no logo of theirs is use
   re the tone (-17 / -23 and -19 dB on the earlier builds, which held the YM sample and interpolated linearly
   to 48 kHz); output peaks at most 29,204 (-1 dBFS), 0 full-scale samples, in a loud demo and a game
   intro that drives the limiter all the time.
+- Banked RAM 1 MB (current build, from flash): the banner shows 1024K, MEMTOP reports 128 banks, a test
+  writes and reads every byte of banks 0-127 with its own pattern (the 512 KB build fails this test), bank
+  numbers 128-255 read as open bus like the emulator.
 - The configuration flash's JEDEC ID read through this core: 01 60 18.
 - A title that "needs a pad" may simply read pad 1 because a USB pad is connected: it then ignores the
   keyboard (Chase Vault); START on the pad starts it.
