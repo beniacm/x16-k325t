@@ -1,0 +1,59 @@
+--- a/P65C816.vhd	2026-12-09 20:52:52.584147821 +0100
++++ b/P65C816.vhd	2026-12-09 20:52:52.596812467 +0100
+@@ -42,6 +42,8 @@
+ 	signal STATE, NextState : unsigned(3 downto 0);
+ 	signal LAST_CYCLE : std_logic;
+ 	signal GotInterrupt : std_logic;
++	-- x16-k325t patch 04: emulation-mode RMW modify cycle is a write of the unmodified byte
++	signal IsRMWOp, EmuRmwDummy : std_logic;
+ 	signal IsResetInterrupt, IsNMIInterrupt, IsIRQInterrupt, IsABORTInterrupt : std_logic;
+ 	signal IsBRKInterrupt, IsCOPInterrupt : std_logic;
+ 	signal JumpTaken, JumpNoOverflow, IsBranchCycle1 : std_logic;
+@@ -452,9 +454,20 @@
+ 		end if;
+ 	end process;
+ 	
++	-- x16-k325t patch 04: the modify step of every RMW opcode is the only microcode word with VA = "00" and
++	-- BYTE_SEL = "11"; in emulation mode the W65C816S writes the unmodified byte back to the operand address
++	-- there (VDA = VPA = 0 in the SingleStepTests vectors); in native mode it stays an internal cycle.
++	IsRMWOp <= '1' when IR = x"06" or IR = x"0E" or IR = x"16" or IR = x"1E" or IR = x"C6" or IR = x"CE" or
++	                    IR = x"D6" or IR = x"DE" or IR = x"E6" or IR = x"EE" or IR = x"F6" or IR = x"FE" or
++	                    IR = x"46" or IR = x"4E" or IR = x"56" or IR = x"5E" or IR = x"26" or IR = x"2E" or
++	                    IR = x"36" or IR = x"3E" or IR = x"66" or IR = x"6E" or IR = x"76" or IR = x"7E" or
++	                    IR = x"14" or IR = x"1C" or IR = x"04" or IR = x"0C" else '0';
++	EmuRmwDummy <= EF and IsRMWOp and (not MC.VA(1)) and (not MC.VA(0)) and MC.BYTE_SEL(1) and MC.BYTE_SEL(0);
++
+ 	--Data bus
+ 	-- x16-k325t patch 01: in emulation mode the pushed B bit is 1 only for BRK/PHP, 0 for IRQ/NMI
+-	D_OUT <= P(7) & P(6) & (P(5) or EF) & ((P(4) and not EF) or (not (GotInterrupt) and EF)) & P(3 downto 0) when MC.OUT_BUS = "001" else
++	D_OUT <= T(7 downto 0) when EmuRmwDummy = '1' else
++				P(7) & P(6) & (P(5) or EF) & ((P(4) and not EF) or (not (GotInterrupt) and EF)) & P(3 downto 0) when MC.OUT_BUS = "001" else
+ 				PC(15 downto 8) when MC.OUT_BUS = "010" and MC.BYTE_SEL(1) = '1' else
+ 				PC(7 downto 0) when MC.OUT_BUS = "010" and MC.BYTE_SEL(1) = '0' else
+ 				AA(15 downto 8) when MC.OUT_BUS = "011" and MC.BYTE_SEL(1) = '1' else
+@@ -465,10 +478,10 @@
+ 				DR when MC.OUT_BUS = "110" else
+ 				x"00";
+ 		
+-	process(MC, IsResetInterrupt)
++	process(MC, IsResetInterrupt, EmuRmwDummy)
+ 	begin
+ 		WE <= '1';
+-		if MC.OUT_BUS /= "000" and IsResetInterrupt = '0' then
++		if (MC.OUT_BUS /= "000" or EmuRmwDummy = '1') and IsResetInterrupt = '0' then
+ 			WE <= '0';
+ 		end if;
+ 	end process;
+@@ -553,10 +566,11 @@
+ 	
+ 	
+ 	--Address bus
+-	process(MC, PC, AA, DX, D, SP, EF, PBR, DBR, AB, IsResetInterrupt, IsABORTInterrupt, IsNMIInterrupt, IsIRQInterrupt, IsCOPInterrupt)
++	process(MC, PC, AA, DX, D, SP, EF, PBR, DBR, AB, EmuRmwDummy, IsResetInterrupt, IsABORTInterrupt, IsNMIInterrupt, IsIRQInterrupt, IsCOPInterrupt)
+ 	variable ADDR_INC : unsigned(15 downto 0);
+ 	begin
+ 		ADDR_INC := (15 downto 2 => '0', 1 => MC.ADDR_INC(1), 0 => MC.ADDR_INC(0));
++		if EmuRmwDummy = '1' then ADDR_INC := (others => '0'); end if;
+ 		case MC.ADDR_BUS is
+ 			when "0000" => 
+ 				ADDR_BUS <= PBR & PC; 

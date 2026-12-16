@@ -1,0 +1,22 @@
+--- a/AddrGen.vhd	2026-12-09 20:51:21.322017595 +0100
++++ b/AddrGen.vhd	2026-12-09 20:51:21.339116498 +0100
+@@ -103,7 +103,7 @@
+ 	AAHCtrl <= ADDR_CTRL(4 downto 2);
+ 	ABSCtrl <= ADDR_CTRL(1 downto 0);
+ 	
+-	process(IND_CTRL, AALCtrl, AAHCtrl, e6502, AAL, AAH, DL, DH, X, Y, NewAAL)
++	process(IND_CTRL, AALCtrl, AAHCtrl, e6502, AAL, AAH, DL, DH, D, X, Y, NewAAL)
+ 	begin
+ 		case IND_CTRL is
+ 			when "00" => 
+@@ -148,6 +148,10 @@
+ 		else 
+ 			if AAHCtrl(2) = '0' then
+ 				NewAAH <= "0" & AAH;
++			elsif D(7 downto 0) /= x"00" then
++				-- x16-k325t patch 02: emulation mode wraps direct-page indexing inside the page only when
++				-- DL = 0; with DL /= 0 the carry goes into the high byte (W65C816S; SingleStepTests 65816)
++				NewAAH <= std_logic_vector( unsigned("0" & DH) + ("00000000"&NewAAL(8)) );
+ 			else
+ 				NewAAH <= "0" & DH;
+ 			end if;

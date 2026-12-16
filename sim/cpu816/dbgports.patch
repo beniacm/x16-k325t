@@ -1,0 +1,26 @@
+--- a/P65C816.vhd	2026-12-09 19:57:02.233000852 +0100
++++ b/P65C816.vhd	2026-12-09 19:57:02.244050156 +0100
+@@ -22,7 +22,12 @@
+ 		  VPA 		: out std_logic;
+ 		  VDA 		: out std_logic;
+ 		  MLB 		: out std_logic;
+-		  VPB 		: out std_logic
++		  VPB 		: out std_logic;
++		  -- x16-k325t sim: debug ports (simulation harness only)
++		  DBG_A, DBG_X, DBG_Y, DBG_D, DBG_S, DBG_PC : out std_logic_vector(15 downto 0);
++		  DBG_PBR, DBG_DBR : out std_logic_vector(7 downto 0);
++		  DBG_P : out std_logic_vector(8 downto 0);
++		  DBG_INT : out std_logic
+     );
+ end P65C816;
+ 
+@@ -653,4 +657,8 @@
+ 	
+ 	RDY_OUT <= EN;
+ 
++	-- x16-k325t sim: debug ports
++	DBG_A <= A; DBG_X <= X; DBG_Y <= Y; DBG_D <= D; DBG_S <= SP; DBG_PC <= PC;
++	DBG_PBR <= PBR; DBG_DBR <= DBR; DBG_P <= P; DBG_INT <= GotInterrupt;
++
+ end rtl;
+\ No newline at end of file

@@ -1,0 +1,21 @@
+--- a/P65C816.vhd	2026-12-09 20:51:48.896147262 +0100
++++ b/P65C816.vhd	2026-12-09 20:51:48.908563586 +0100
+@@ -553,7 +553,7 @@
+ 	
+ 	
+ 	--Address bus
+-	process(MC, PC, AA, DX, SP, EF, PBR, DBR, AB, IsResetInterrupt, IsABORTInterrupt, IsNMIInterrupt, IsIRQInterrupt, IsCOPInterrupt)
++	process(MC, PC, AA, DX, D, SP, EF, PBR, DBR, AB, IsResetInterrupt, IsABORTInterrupt, IsNMIInterrupt, IsIRQInterrupt, IsCOPInterrupt)
+ 	variable ADDR_INC : unsigned(15 downto 0);
+ 	begin
+ 		ADDR_INC := (15 downto 2 => '0', 1 => MC.ADDR_INC(1), 0 => MC.ADDR_INC(0));
+@@ -572,7 +572,8 @@
+ 				ADDR_BUS <= x"00" & std_logic_vector(unsigned(AA(15 downto 0)) + ADDR_INC);
+ 				
+ 			when "0011" | "0111" => 
+-				if EF = '0' or MC.ADDR_BUS(2) = '0' then
++				-- x16-k325t patch 03: in emulation mode the direct-page +1 wraps inside the page only when DL = 0
++				if EF = '0' or MC.ADDR_BUS(2) = '0' or D(7 downto 0) /= x"00" then
+ 					ADDR_BUS <= x"00" & std_logic_vector(unsigned(DX) + ADDR_INC);
+ 				else
+ 					ADDR_BUS <= x"00" & DX(15 downto 8) & std_logic_vector(unsigned(DX(7 downto 0)) + ADDR_INC(7 downto 0));
