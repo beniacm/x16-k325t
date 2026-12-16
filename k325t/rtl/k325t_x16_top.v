@@ -48,9 +48,18 @@ module k325t_x16_top (
     // turbo build: clk16 and clkf = 3 x clk16 from their own MMCM (VCO 1200 MHz: /75 = 16, /25 = 48 MHz), so
     // every third clkf edge is a clk16 edge; MMCM 1's CLKOUT0 is then unused.
     wire clk_fb3, clk_fb3_b, c16t_u, cf_u, locked3, clkf;
+    // X16_TURBO_K = 4: clkf = 64 MHz (VCO 640 MHz: /40 = 16, /10 = 64); 5: 80 MHz (VCO 800: /50 = 16, /10 = 80)
     MMCME2_BASE #(
+`ifdef X16_TURBO_K5
+        .BANDWIDTH("OPTIMIZED"), .CLKIN1_PERIOD(20.0), .DIVCLK_DIVIDE(1), .CLKFBOUT_MULT_F(16.0),
+        .CLKOUT0_DIVIDE_F(50.0), .CLKOUT1_DIVIDE(10)
+`elsif X16_TURBO_K4
+        .BANDWIDTH("OPTIMIZED"), .CLKIN1_PERIOD(20.0), .DIVCLK_DIVIDE(5), .CLKFBOUT_MULT_F(64.0),
+        .CLKOUT0_DIVIDE_F(40.0), .CLKOUT1_DIVIDE(10)
+`else
         .BANDWIDTH("OPTIMIZED"), .CLKIN1_PERIOD(20.0), .DIVCLK_DIVIDE(1), .CLKFBOUT_MULT_F(24.0),
         .CLKOUT0_DIVIDE_F(75.0), .CLKOUT1_DIVIDE(25)
+`endif
     ) mmcm16 (
         .CLKIN1(clk_in), .CLKFBIN(clk_fb3_b), .CLKFBOUT(clk_fb3), .CLKFBOUTB(),
         .CLKOUT0(c16t_u), .CLKOUT0B(), .CLKOUT1(cf_u), .CLKOUT1B(), .CLKOUT2(), .CLKOUT2B(),

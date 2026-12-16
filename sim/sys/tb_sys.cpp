@@ -106,8 +106,11 @@ static void type_text(const char *s) {
 // ---------------------------------------------------------------- bench state (saved in checkpoints)
 struct BenchState {
 #ifdef X16_TURBO
-    long t16 = 9, t25 = 0; int clk16 = 0, clk25 = 0;     // turbo: time unit 0.125 / 3 ns (clkf = 3 x clk16)
-    long tF = 9; int clkF = 0;
+#ifndef X16_TURBO_K
+#define X16_TURBO_K 3
+#endif
+    long t16 = 3 * X16_TURBO_K, t25 = 0; int clk16 = 0, clk25 = 0;   // turbo: time unit 0.125 / K ns (clkf = K x clk16)
+    long tF = 3 * X16_TURBO_K; int clkF = 0;
 #else
     long t16 = 3, t25 = 0; int clk16 = 0, clk25 = 0;
 #endif
@@ -175,8 +178,8 @@ int main(int argc, char **argv) {
 
     BenchState b;
 #ifdef X16_TURBO
-    const long h16 = 750, h25 = 480, hF = 250;                        // 0.125 / 3 ns units
-    const double TU = 0.125e-9 / 3;
+    const long h16 = 250 * X16_TURBO_K, h25 = 160 * X16_TURBO_K, hF = 250;   // 0.125 / K ns units
+    const double TU = 0.125e-9 / X16_TURBO_K;
     top->speed = opt_i("SYS_SPEED", 0) & 3;
 #else
     const long h16 = (long)(250.0 / cpu_scale + 0.5), h25 = 160;     // 0.125 ns units

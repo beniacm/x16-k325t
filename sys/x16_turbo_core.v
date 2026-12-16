@@ -4,7 +4,7 @@
 // Everything that must keep the real machine's timing stays in x16_sys on clk16 (VIAs, VERA's port, YM,
 // SMC / RTC, the slow-I/O stretch): it sees "the 8 MHz bus" driven from here.
 //
-// Clocks: clkf = K x clk16 (48 MHz for K = 3), both from one MMCM with integer dividers, so every K-th clkf
+// Clocks: clkf = K x clk16 (48 MHz for K = 3, 64 MHz for K = 4), both from one MMCM with integer dividers, so every K-th clkf
 // edge is a clk16 edge.  pos counts clkf edges since the last clk16 edge (from a toggle of clk16 sampled in
 // clkf); at16 = "the coming clkf edge is a clk16 edge", e0n = it is a cyc_end edge (an 8 MHz cycle starts),
 // e0m1n = it is the clkf edge before a cyc_end edge.
@@ -18,7 +18,7 @@
 //   every CPU cycle is put on the 8 MHz bus, the CPU completes a cycle at a cyc_end edge where io_done (the
 //   65C816 one clkf edge earlier, as its falling-edge clock in the non-turbo design: it needs its next
 //   address before the cyc_end edge), memories are read and written as before (only the clock is finer).
-// Speed 1 / 2 (16 / 24 MHz for K = 3): a memory cycle takes N clkf edges (N = 3 / 2): the memories are read
+// Speed 1 / 2 / 3 (16 / 24 / clkf/2 MHz): a memory cycle takes N clkf edges (K / 2 or 3,3,2 / 2): the memories are read
 //   at every clkf edge, the CPU completes after N edges.  An I/O cycle ($9F00-$9FFF with a valid address)
 //   waits for the next 8 MHz cycle start, is put on the 8 MHz bus for that cycle (VERA / VIA / YM see exactly
 //   the access of the 8 MHz machine: same strobes, same stretch in time for slow I/O) and completes at its
@@ -43,7 +43,7 @@ module x16_turbo_core #(
     input  wire        rst,           // clk16 register
     input  wire        phi2,          // clk16 register (0 = first half of the 8 MHz cycle)
     input  wire        io_done,       // clk16 side: the bus access completes at the coming cyc_end edge
-    input  wire  [1:0] speed,         // clk16 register (board): 0 = 8 MHz
+    input  wire  [2:0] speed,         // clk16 register (board): 0 = 8 MHz, 1 = 16, 2 = 24, 3 = 32 (K >= 4), 4 = 40 (K = 5)
     input  wire        sel816_in,     // CPU select, taken while rst
     output reg         sel816 = 1'b0,
     input  wire        irq_n,
@@ -64,7 +64,7 @@ module x16_turbo_core #(
     output wire [15:0] io_a_next,
     output wire        io_we_next,
     output wire        io_va_next,
-    output reg   [1:0] speed_now = 2'd0,   // the speed in effect (clkf)
+    output reg   [2:0] speed_now = 3'd0,   // the speed in effect (clkf)
     // debug / bench (clkf domain)
     output wire        dbg_sync, dbg_ce,
     output wire [15:0] dbg_addr,
@@ -77,15 +77,15 @@ module x16_turbo_core #(
     reg  tog16 = 1'b0;
     always @(posedge clk16) tog16 <= !tog16;
     reg  tog_f = 1'b0;
-    reg  [1:0] pos = 2'd0;
-    localparam [1:0] KM1 = K - 1;
+    reg  [2:0] pos = 3'd0;
+    localparam [2:0] KM1 = K - 1;
     wire chg = tog16 != tog_f;                     // true in the first clkf period after a clk16 edge
-    wire [1:0] pos_next = chg ? 2'd1 : (pos == KM1) ? 2'd0 : pos + 2'd1;   // clkf edges since a clk16 edge, after the coming edge
+    wire [2:0] pos_next = chg ? 3'd1 : (pos == KM1) ? 3'd0 : pos + 3'd1;   // clkf edges since a clk16 edge, after the coming edge
     always @(posedge clkf) begin
         tog_f <= tog16;
         pos <= pos_next;
     end
-    wire at16  = (pos_next == 2'd0);               // the coming clkf edge is a clk16 edge
+    wire at16  = (pos_next == 3'd0);               // the coming clkf edge is a clk16 edge
     wire e0n   = at16 && phi2;                     // ... and ends an 8 MHz cycle (x16_sys cyc_end)
     wire e0m1n = phi2 && (pos_next == KM1);        // the clkf edge before a cyc_end edge (second half: phi2 = 1)
 
@@ -138,10 +138,19 @@ module x16_turbo_core #(
     wire        n_known = !(ce && p816);
 
     // ------------------------------------------------------------------ mode, cycle engine
-    reg   [1:0] tm = 2'd0;                         // speed in effect: 0 = 8 MHz
-    assign      mode8 = (tm == 2'd0);
+    reg   [2:0] tm = 3'd0;                         // speed in effect: 0 = 8 MHz
+    assign      mode8 = (tm == 3'd0);
+    // clkf edges per memory cycle in fast mode (clkf = 16 x K MHz; patterns give the average):
+    //   speed 1 = 16 MHz: K edges
+    //   speed 2 = 24 MHz: K = 3: 2;  K = 4: 3, 3, 2;  K = 5: 3, 3, 4
+    //   speed 3 = 32 MHz: K = 4: 2;  K = 5: 3, 2;     K = 3: 2 (24 MHz, the maximum there)
+    //   speed 4 = 40 MHz: K = 5: 2;  otherwise as speed 3
     localparam [2:0] K3 = K;
-    wire  [2:0] N = (tm == 2'd1) ? K3 : 3'd2;      // clkf edges per memory cycle in fast mode
+    reg   [1:0] seq = 2'd0;
+    reg         alt = 1'b0;
+    wire  [2:0] N = (tm == 3'd1) ? K3 :
+                    (tm == 3'd2) ? ((K == 4) ? ((seq == 2'd2) ? 3'd2 : 3'd3) : (K == 5) ? ((seq == 2'd2) ? 3'd4 : 3'd3) : 3'd2) :
+                    (tm == 3'd3) ? ((K == 5) ? (alt ? 3'd2 : 3'd3) : 3'd2) : 3'd2;
     reg   [2:0] cnt = 3'd0;                        // clkf edges since the last completed cycle (saturating)
     reg         pres = 1'b0;                       // the current CPU cycle is on the 8 MHz bus
     // the halt (RDY at an opcode fetch) sees the 65C816's fetch flag as the non-turbo design does at 8 MHz:
@@ -152,7 +161,7 @@ module x16_turbo_core #(
     wire        halt_hold = cpu_halt && h_sync;
     assign      cpu_halted = halt_hold && !rst;
     wire        ce8_edge = p816 ? e0m1n : e0n;     // where a cycle completes at 8 MHz
-    wire        want8 = (speed == 2'd0);
+    wire        want8 = (speed == 3'd0);
     // completing the current cycle at the coming edge
     wire        io_cyc = c_io && (TURBO_CTL == 0);
     wire        ce_mode8 = ce8_edge && io_done && pres;
@@ -162,9 +171,10 @@ module x16_turbo_core #(
     assign ce = !rst && !halt_hold && (mode8 ? ce_mode8 : (io_cyc ? ce_io : ce_mem));
     always @(posedge clkf) begin
         if (rst) begin
-            tm <= 2'd0; cnt <= 3'd0;
+            tm <= 3'd0; cnt <= 3'd0;
         end else begin
             cnt <= ce ? 3'd0 : (cnt == 3'd7) ? cnt : cnt + 3'd1;
+            if (ce) begin seq <= (seq == 2'd2) ? 2'd0 : seq + 2'd1; alt <= !alt; end
             if (ce) tm <= speed;                   // mode changes only at completed cycles on the 8 MHz grid
         end                                        // (fast -> 8 completes on the grid: ce_mem / ce_io)
     end

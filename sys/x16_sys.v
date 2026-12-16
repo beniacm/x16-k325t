@@ -116,12 +116,13 @@ module x16_sys #(
     output wire        cpu_is816,
 `endif
 `ifdef X16_TURBO
-    // switchable CPU speed (build option X16_TURBO, sys/x16_turbo_core.v): clkf = 3 x clk16, phase-aligned;
-    // speed 0 = 8 MHz, 1 = 16 MHz, 2 = 24 MHz (clk16 register; the board clears it at every machine reset);
+    // switchable CPU speed (build option X16_TURBO, sys/x16_turbo_core.v): clkf = K x clk16, phase-aligned
+    // (K = X16_TURBO_K: 3, 4 or 5 = 48 / 64 / 80 MHz); speed 0 = 8 MHz, 1 = 16, 2 = 24, 3 = 32, 4 = 40 MHz,
+    // each limited to clkf / 2 (clk16 register; the board clears it at every machine reset);
     // speed_now = the speed in effect.  The dbg_* outputs are then in the clkf domain.
     input  wire        clkf,
-    input  wire  [1:0] speed,
-    output wire  [1:0] speed_now,
+    input  wire  [2:0] speed,
+    output wire  [2:0] speed_now,
 `endif
     // debug / bench
     output wire        dbg_sync,          // opcode fetch cycle completes this clk16 (with dbg_ce)
@@ -207,7 +208,12 @@ module x16_sys #(
 `else
     localparam T_CTL = 0;
 `endif
-    x16_turbo_core #(.K(3), .CPU816(T_CPU816), .TURBO_CTL(T_CTL), .ROM_BANKS(ROM_BANKS), .ROM_HEX(ROM_HEX),
+`ifdef X16_TURBO_K
+    localparam T_K = `X16_TURBO_K;
+`else
+    localparam T_K = 3;
+`endif
+    x16_turbo_core #(.K(T_K), .CPU816(T_CPU816), .TURBO_CTL(T_CTL), .ROM_BANKS(ROM_BANKS), .ROM_HEX(ROM_HEX),
                      .RAM_BANKS(RAM_BANKS), .HIRAM_OPEN(HIRAM_OPEN)) tcore(
         .clk16(clk16), .clkf(clkf), .rst(rst), .phi2(phi2), .io_done((wait_cnt == 3'd0) && !need_wait),
         .speed(speed), .sel816_in(t_sel_in), .sel816(t_is816), .irq_n(irq_n), .nmi(nmi_cpu),

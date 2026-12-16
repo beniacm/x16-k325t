@@ -128,9 +128,9 @@ module x16_board #(
     wire [7:0] cfg_byte;
     reg  [7:0] cfg_last = 8'd0;
     reg        cfg_sel816 = 1'b0;
-    reg  [1:0] cfg_speed = 2'd0;
+    reg  [2:0] cfg_speed = 3'd0;
     wire       cpu_is816;
-    wire [1:0] speed_now;
+    wire [2:0] speed_now;
 `endif
     reg  rom_wait = (ROM_PRELOADED == 0);   // power-up: no ROM yet
     wire machine_reset = rst16 || ctrl_s2[0] || sw_s[1] || rom_wait;
@@ -316,10 +316,10 @@ module x16_board #(
 `ifdef X16_CONFIG
     always @(posedge clk16) begin
         if (rst16) begin
-            cfg_last <= 8'd0; cfg_sel816 <= 1'b0; cfg_speed <= 2'd0;
+            cfg_last <= 8'd0; cfg_sel816 <= 1'b0; cfg_speed <= 3'd0;
         end else begin
-            if (cfg_we) begin cfg_last <= cfg_byte; cfg_sel816 <= cfg_byte[4]; cfg_speed <= cfg_byte[1:0]; end
-            if (machine_reset || smc_reset_req) cfg_speed <= 2'd0;
+            if (cfg_we) begin cfg_last <= cfg_byte; cfg_sel816 <= cfg_byte[4]; cfg_speed <= cfg_byte[2:0]; end
+            if (machine_reset || smc_reset_req) cfg_speed <= 3'd0;
         end
     end
 `ifdef X16_TURBO
@@ -335,11 +335,29 @@ module x16_board #(
     wire       st_is816 = 1'b0;
 `endif
 `ifdef X16_TURBO
-    wire [1:0] st_speed = speed_now;            // in effect (clkf register; a display value)
+    wire [2:0] st_speed = speed_now;            // in effect (clkf register; a display value)
 `else
-    wire [1:0] st_speed = 2'd0;
+    wire [2:0] st_speed = 3'd0;
 `endif
-    wire [7:0] cfg_state = CFG_OPT_T | CFG_OPT_C | {3'd0, st_is816, 2'd0, st_speed};
+    // b3: the speed in effect is a labelled overclock step (build define X16_TURBO_OC = the first such speed value)
+`ifdef X16_TURBO_OC
+    wire       st_oc = (st_speed >= `X16_TURBO_OC);
+`elsif X16_TURBO_OC816
+    // the combined 80 MHz build: the 65C816's turbo steps fail static timing there (overclock)
+    wire       st_oc = st_is816 && (st_speed != 3'd0);
+`else
+    wire       st_oc = 1'b0;
+`endif
+    wire [7:0] cfg_state = CFG_OPT_T | CFG_OPT_C | {3'd0, st_is816, st_oc, st_speed};
+    // STATUS 142: the CPU clock in effect in MHz (8, 16, 24, 32, 40), at most the build's maximum (clkf / 2)
+`ifdef X16_TURBO_K
+    localparam [7:0] MHZ_MAX = 8 * `X16_TURBO_K;
+`else
+    localparam [7:0] MHZ_MAX = 8'd24;
+`endif
+    wire [7:0] mhz_req = (st_speed == 3'd0) ? 8'd8 : (st_speed == 3'd1) ? 8'd16 : (st_speed == 3'd2) ? 8'd24 :
+                         (st_speed == 3'd3) ? 8'd32 : 8'd40;
+    wire [7:0] st_mhz = (mhz_req > MHZ_MAX) ? MHZ_MAX : mhz_req;
 `endif
 
     rk_bridge_x16 bridge(
@@ -354,7 +372,7 @@ module x16_board #(
         .video_diag({flags, {4'd0, mb_free}, smc_led, mb_frames}),
         .video_diag2({8'h58, 8'h06, vsync_count, 4'd0, rom_bytes, mb_dropped}),
 `ifdef X16_CONFIG
-        .video_sel(video_sel), .core_stat({nv_flat, lf_diag, cfg_last, cfg_state, 80'd0}), .core_stat2(pk_flat), .caps(LINUX_FB ? 8'h81 : 8'h80),
+        .video_sel(video_sel), .core_stat({nv_flat, lf_diag, cfg_last, cfg_state, st_mhz, 72'd0}), .core_stat2(pk_flat), .caps(LINUX_FB ? 8'h81 : 8'h80),
 `else
         .video_sel(video_sel), .core_stat({nv_flat, lf_diag, 96'd0}), .core_stat2(pk_flat), .caps(LINUX_FB ? 8'h81 : 8'h80),
 `endif

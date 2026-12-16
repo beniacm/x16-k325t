@@ -20,10 +20,11 @@ mkdir -p "$OBJ" "$GEN"
 python3 -I "$HERE/tools/bin2hex.py" "$ROM" "$GEN/rom.hex"
 CPUSRC=""
 #   TURBO=1   the X16_TURBO design (sys/x16_turbo_core.v, clkf; bench time unit 0.125/3 ns) with the strobe counters
+#   TURBO_K=4 clkf = 4 x clk16 (64 MHz; speed 3 = 32 MHz), default 3
 #   TURBO_CTL=1 the turbo control (I/O cycles not aligned to the 8 MHz bus: must fail criteria T2)
 if [ "${TURBO:-0}" = 1 ]; then
-  CPUSRC="$ROOT/sys/x16_turbo_core.v"; VDEFS="$VDEFS -DX16_TURBO -DX16_SIM_STROBES ${TURBO_CTL:+-DX16_TURBO_CTL}"
-  EXTRA_VLT="$EXTRA_VLT $HERE/publicturbo.vlt"; EXTRA_CFLAGS="$EXTRA_CFLAGS -DX16_TURBO -DX16_SIM_STROBES"
+  CPUSRC="$ROOT/sys/x16_turbo_core.v"; VDEFS="$VDEFS -DX16_TURBO -DX16_SIM_STROBES ${TURBO_CTL:+-DX16_TURBO_CTL} ${TURBO_K:+-DX16_TURBO_K=$TURBO_K}"
+  EXTRA_VLT="$EXTRA_VLT $HERE/publicturbo.vlt"; EXTRA_CFLAGS="$EXTRA_CFLAGS -DX16_TURBO -DX16_SIM_STROBES ${TURBO_K:+-DX16_TURBO_K=$TURBO_K}"
 fi
 if [ "${CPU816:-0}" = 1 ]; then
   G=$GEN/p65c816; rm -rf "$G"; mkdir -p "$G/src" "$G/work"

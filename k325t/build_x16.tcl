@@ -34,6 +34,13 @@ if {$c816} {
         $root/cpu/p65c816/AddSubBCD.vhd $root/cpu/p65c816/ALU.vhd $root/cpu/p65c816/MCode.vhd $root/cpu/p65c816/P65C816.vhd]
     lappend odefs -verilog_define X16_CPU816=1
 }
+# X16_TURBO_K=4 / 5: clkf 64 / 80 MHz (top speed 32 / 40 MHz); default 3 (48 MHz, top 24 MHz)
+set tk [expr {[info exists ::env(X16_TURBO_K)] ? $::env(X16_TURBO_K) : "3"}]
+if {$turbo && ($tk eq "4" || $tk eq "5")} { lappend odefs -verilog_define X16_TURBO_K=$tk -verilog_define X16_TURBO_K$tk=1 }
+# X16_TURBO_OC=<speed value>: that speed and the ones above are labelled overclock steps (STATUS 141 b3)
+if {$turbo && [info exists ::env(X16_TURBO_OC)]} { lappend odefs -verilog_define X16_TURBO_OC=$::env(X16_TURBO_OC) }
+# X16_TURBO_OC816=1: every turbo step of the 65C816 is a labelled overclock (the combined 80 MHz build)
+if {$turbo && [info exists ::env(X16_TURBO_OC816)] && $::env(X16_TURBO_OC816) eq "1"} { lappend odefs -verilog_define X16_TURBO_OC816=1 }
 if {$turbo} {
     lappend odefs -verilog_define X16_TURBO=1
     read_verilog $root/sys/x16_turbo_core.v
