@@ -26,6 +26,9 @@
 //   51 (common header, rk_bridge port caps, a constant): b7 = 1 byte valid, b0 = 1 Linux picture present (LINUX_FB)
 //   72..135  NVRAM shadow (64 bytes, rescanned continuously: read twice and compare)
 //   136..139 linux_fb diagnostics (frames | lines(12) | flags(4) | px/line(11:4); 0 without LINUX_FB), 140..151 0
+//            (builds with X16_CPU816 / X16_TURBO, define X16_CONFIG: 140 = the last CONFIG byte (mailbox 0B) as
+//            received, 141 = the state in effect: b7 turbo option present, b6 CPU816 option present, b4 the
+//            running CPU is the 65C816, b1:0 the CPU speed in effect; 142..151 0)
 //   152..153 peek address (echo of the last mailbox 0A PEEK), 154 peek count (+1 when 156..219 hold
 //            the 64 bytes from that address; wraps), 155 0, 156..219 the bytes (low RAM $0000-$9EFF;
 //            addresses from $9F00 on read 0).  They come from a shadow of low RAM kept here from the
@@ -45,6 +48,9 @@ module x16_board #(
     parameter ROM_HEX       = ""            // simulation only: ROM image in the bitstream / model
 ) (
     input  wire        clk16,
+`ifdef X16_TURBO
+    input  wire        clkf,                // 3 x clk16, phase-aligned (the turbo CPU side)
+`endif
     input  wire        clk25,
     input  wire        clk100,
     input  wire        clkbr,
@@ -115,6 +121,17 @@ module x16_board #(
     wire  [5:0] nv_waddr;
     wire  [7:0] nv_wdata;
 
+`ifdef X16_CONFIG
+    // CONFIG (mailbox 0B): b4 = CPU select (kept until the next configuration; x16_sys takes it at its next
+    // machine reset), b1:0 = CPU speed (0 = 8 MHz; cleared by every machine reset, also the SMC's)
+    wire       cfg_we;
+    wire [7:0] cfg_byte;
+    reg  [7:0] cfg_last = 8'd0;
+    reg        cfg_sel816 = 1'b0;
+    reg  [1:0] cfg_speed = 2'd0;
+    wire       cpu_is816;
+    wire [1:0] speed_now;
+`endif
     reg  rom_wait = (ROM_PRELOADED == 0);   // power-up: no ROM yet
     wire machine_reset = rst16 || ctrl_s2[0] || sw_s[1] || rom_wait;
     assign machine_reset_out = machine_reset;
@@ -132,6 +149,9 @@ module x16_board #(
         .kbd_valid(kbd_valid), .kbd_code(kbd_code), .kbd_full(kbd_full),
         .mse_valid(mse_valid), .mse_byte(mse_byte),
         .rtc_set(rtc_set), .rtc_set_time(rtc_set_time),
+`ifdef X16_CONFIG
+        .cfg_we(cfg_we), .cfg_byte(cfg_byte),
+`endif
         .frames(mb_frames), .dropped(mb_dropped));
 
     // ------------------------------------------------------------------ machine
@@ -160,6 +180,12 @@ module x16_board #(
         .cpu_halt(cpu_halt), .cpu_halted(cpu_halted),
         .ram_we(ram_we), .ram_waddr(ram_waddr), .ram_wdata(ram_wdata), .smc_nmi_req(),
         .nmi_button(ctrl_s2[1]),            // INPUT ctrl b1 (m65d `restore 1/0`, the viewer's NMI button)
+`ifdef X16_CPU816
+        .cpu_sel816(cfg_sel816), .cpu_is816(cpu_is816),
+`endif
+`ifdef X16_TURBO
+        .clkf(clkf), .speed(cfg_speed), .speed_now(speed_now),
+`endif
         .dbg_sync(dbg_sync), .dbg_ce(dbg_ce), .dbg_addr(dbg_addr), .dbg_we(cpu_wr), .dbg_wdata(cpu_wdata),
         .dbg_ram_bank(), .dbg_rom_bank(dbg_rom_bank), .dbg_irq_n());
 
@@ -173,11 +199,26 @@ module x16_board #(
     initial for (si = 0; si < 40960; si = si + 1) shadow[si] = 8'h00;
     // one write port (two write statements made Vivado fall back to 15,000 LUTs of LUTRAM)
     wire        sh_port = ram_we && cpu_halted && (ram_waddr < 21'h09F00);
+`ifdef X16_TURBO
+    // the bridge's RAM port (clk16 pulses) is taken once: at the clkf edge that is a clk16 edge
+    reg  sh_t16 = 1'b0, sh_tf = 1'b0;
+    reg  [1:0] sh_pos = 2'd0;
+    always @(posedge clk16) sh_t16 <= !sh_t16;
+    wire sh_chg = sh_t16 != sh_tf;
+    wire [1:0] sh_pos_next = sh_chg ? 2'd1 : (sh_pos == 2'd2) ? 2'd0 : sh_pos + 2'd1;
+    always @(posedge clkf) begin sh_tf <= sh_t16; sh_pos <= sh_pos_next; end
+    wire sh_tick = (sh_pos_next == 2'd0);
+`endif
     wire        sh_we   = sh_port || (cpu_wr && dbg_addr < 16'h9F00);
     wire [15:0] sh_wa   = sh_port ? ram_waddr[15:0] : dbg_addr;
     wire  [7:0] sh_wd   = sh_port ? ram_wdata : cpu_wdata;
+`ifdef X16_TURBO
+    always @(posedge clkf)                    // turbo: the CPU's writes (dbg_*) are in the clkf domain
+        if (sh_we && (sh_port ? sh_tick : 1'b1)) shadow[sh_wa] <= sh_wd;
+`else
     always @(posedge clk16)
         if (sh_we) shadow[sh_wa] <= sh_wd;
+`endif
     reg  [15:0] pk_addr = 16'd0, pk_echo = 16'd0;
     reg   [6:0] pk_i = 7'd64;                 // 64 = idle
     reg   [6:0] pk_w = 7'd64;                 // the byte the read of the clock before belongs to
@@ -272,6 +313,34 @@ module x16_board #(
         if (c_vs && !vs_d) vsync_count <= vsync_count + 16'd1;
     end
     wire [7:0] flags = {cpu_halted, lf_shown, rom_wait, machine_reset, rom_valid, rtc_nv_dirty, st_resetreq, st_poweroff};
+`ifdef X16_CONFIG
+    always @(posedge clk16) begin
+        if (rst16) begin
+            cfg_last <= 8'd0; cfg_sel816 <= 1'b0; cfg_speed <= 2'd0;
+        end else begin
+            if (cfg_we) begin cfg_last <= cfg_byte; cfg_sel816 <= cfg_byte[4]; cfg_speed <= cfg_byte[1:0]; end
+            if (machine_reset || smc_reset_req) cfg_speed <= 2'd0;
+        end
+    end
+`ifdef X16_TURBO
+    localparam [7:0] CFG_OPT_T = 8'h80;
+`else
+    localparam [7:0] CFG_OPT_T = 8'h00;
+`endif
+`ifdef X16_CPU816
+    localparam [7:0] CFG_OPT_C = 8'h40;
+    wire       st_is816 = cpu_is816;
+`else
+    localparam [7:0] CFG_OPT_C = 8'h00;
+    wire       st_is816 = 1'b0;
+`endif
+`ifdef X16_TURBO
+    wire [1:0] st_speed = speed_now;            // in effect (clkf register; a display value)
+`else
+    wire [1:0] st_speed = 2'd0;
+`endif
+    wire [7:0] cfg_state = CFG_OPT_T | CFG_OPT_C | {3'd0, st_is816, 2'd0, st_speed};
+`endif
 
     rk_bridge_x16 bridge(
         .clk(clkbr), .cpuclk(clk100),
@@ -284,7 +353,11 @@ module x16_board #(
         .ctrl(ctrl),
         .video_diag({flags, {4'd0, mb_free}, smc_led, mb_frames}),
         .video_diag2({8'h58, 8'h06, vsync_count, 4'd0, rom_bytes, mb_dropped}),
+`ifdef X16_CONFIG
+        .video_sel(video_sel), .core_stat({nv_flat, lf_diag, cfg_last, cfg_state, 80'd0}), .core_stat2(pk_flat), .caps(LINUX_FB ? 8'h81 : 8'h80),
+`else
         .video_sel(video_sel), .core_stat({nv_flat, lf_diag, 96'd0}), .core_stat2(pk_flat), .caps(LINUX_FB ? 8'h81 : 8'h80),
+`endif
         .iprog_toggle(iprog_toggle), .iprog_addr(iprog_addr),
         .flash_active(flash_active), .flash_sck(flash_sck), .flash_cs_n(flash_cs_n), .flash_mosi(flash_mosi),
         .flash_miso(flash_miso),

@@ -33,6 +33,7 @@ repository and the X16 modules in `k325t/module/` here.
 | `08` RAM_WRITE | addr[23:16] addr[15:8] addr[7:0], data | RAM bytes, taken only while the CPU is halted: 0x00000-0x09EFF low RAM, 0x10000 + bank x 0x2000 + offset banked RAM (1 MB build: banks 128 and above are dropped) |
 | `09` HALT | bit 0 | 1 = stop the CPU at its next opcode fetch (STATUS 60 b7 shows it), 0 = continue |
 | `0A` PEEK | addr_hi addr_lo | copy 64 bytes of low RAM from addr into STATUS 156..219 (interface version 5) |
+| `0B` CONFIG | one byte | only in builds with `X16_CPU816` and / or `X16_TURBO` (other builds count it in STATUS 71): b4 = CPU select (0 = 65C02, 1 = 65C816; taken at the next machine reset, kept until the FPGA is configured again), b1:0 = CPU speed (0 = 8 MHz, 1 = 16 MHz, 2 = 24 MHz; in effect at the next completed CPU cycle; cleared by every machine reset).  The interface version stays 6. |
 
 ## STATUS bytes of the X16 core
 
@@ -53,6 +54,8 @@ HDMI output to it); b6..b1 reserved, 0.  The X16 core: 0x80 by default, 0x81 wit
 | 71 | dropped bytes / unknown sub-commands (wraps) |
 | 72-135 | the RTC's 64-byte SRAM (rescanned continuously: read twice and compare) |
 | 136-139 | Linux picture receiver diagnostics (0 without the picture) |
+| 140 | builds with `X16_CPU816` / `X16_TURBO`: the last CONFIG byte as received (0 otherwise) |
+| 141 | same builds: b7 turbo option present, b6 CPU816 option present, b4 the 65C816 runs, b1:0 the speed in effect (0 otherwise) |
 | 152-153 | address of the last PEEK |
 | 154 | peek count: advances when 156..219 hold the 64 bytes from that address |
 | 156-219 | the peeked bytes (0 from $9F00 on) |

@@ -199,3 +199,34 @@ monitor.
 - Titles that read pad 1 when one is connected ignore the keyboard then (for example Chase Vault:
   `joystick_get 1`, the keyboard joystick only without a pad): press START on the pad.
 - Not tested on the board: pad buttons pressed by hand; the Insert key of a USB keyboard on the module.
+
+## Board top 5 (2026-12-16): build options X16_CPU816 and X16_TURBO
+Two build options (environment of `k325t/build.sh`, independent of each other); without them the build is the
+t4b design (configuration data md5 d5f293f8... reproduced from this tree with t4b's command).
+- `X16_CPU816=1`: the 65C02 and the 65C816 in one bitstream, the CPU chosen by the module (doc/cpu816.md).
+- `X16_TURBO=1`: the switchable CPU speed, 8 / 16 / 24 MHz (`sys/x16_turbo_core.v`, constraints
+  `k325t_x16_radxacm3_turbo.xdc`).  clk16 and clkf = 48 MHz come from a third MMCM (VCO 1200 MHz: /75, /25),
+  so every third clkf edge is a clk16 edge.  The CPU, the memories and the bank registers run on clkf; VIAs,
+  VERA's port, the YM, SMC / RTC and the slow-I/O stretch stay on clk16 and see an "8 MHz bus": at 16 / 24 MHz
+  every I/O cycle ($9F00-$9FFF) waits for the next 8 MHz cycle start and takes that cycle (YM: the stretched
+  four), so device timing, exactly-once access and VERA's strobe width are those of the 8 MHz machine; memory
+  cycles take 3 / 2 clkf periods.  Speed 0 is the design without the option, cycle for cycle (65C02 and 65C816).
+  A machine reset sets speed 0.  Software that times itself by instruction counts runs faster (the ROM's YM
+  writes keep >= 1.5 us between address and data at 24 MHz; a NOP-counted delay elsewhere may not).
+- Either option adds the CONFIG mailbox command `0B` and STATUS 140 / 141 (doc/bridge-x16.md); module-side
+  test tool: `x16cfg.py` in the work folder (not in git; the daemons are not changed).
+
+Builds (Vivado 2025.2.1, 4 threads, `X16_IMPL=explore X16_PLACE=ExtraTimingOpt`, as t4b; all timing met,
+0 critical warnings, DRC warnings as the default build):
+
+| build | WNS clkbr / clk16 / clkf / clk100 / clk25 / clk250 (ns) | WHS | LUT | FF | BRAM tiles | configuration data md5 |
+|---|---|---|---|---|---|---|
+| default (t4b) | +0.315 / +39.241 / - / +5.527 / +26.939 / +1.713 | +0.038 | 8,494 | 8,347 | 404 | d5f293f8... |
+| `X16_CPU816=1` | +0.279 / +10.262 (65C816 on the falling edge: 31.25 ns paths) / - / +5.530 / +27.049 / +1.798 | +0.036 | 10,036 | 8,666 | 404 | 2907d258... |
+| `X16_CPU816=1 X16_TURBO=1` | +0.191 / +48.187 / +1.410 / +3.326 / +24.848 / +1.422 | +0.042 | 10,146 | 8,715 | 404 | 1771508e... |
+
+Timing trial of the default design (default flow, clk16 raised through `X16_TRIAL_CLK0_DIV`, no bitstream):
+clk16 WNS +10.635 ns at 32 MHz, +2.944 at 48 MHz, +0.831 at 64 MHz, -0.387 at 80 MHz (25 endpoints).  The limiting
+paths are block RAM (banked RAM) output -> kdyke's microcode register (15-16 logic levels, 70 % route) and kdyke's
+microcode register -> banked RAM address.  The 65C816 variant at clk16 = 32 MHz (its falling-edge paths: 15.6 ns):
++0.910 ns, limited by ROM block RAM -> the 65C816's P register (21 levels).

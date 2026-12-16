@@ -84,6 +84,7 @@ against a fake bridge (`k325t/module/test/fake_bridge.c`).
 |---|---|
 | `vera/` | VERA v48.0.1 ported to Xilinx 7-series |
 | `cpu/kdyke65c02/` | the 65C02 |
+| `cpu/p65c816/` | the 65C816 (build option `X16_CPU816`, doc/cpu816.md) |
 | `sys/` | the machine; `sys/third_party/`: IKAOPM, VIA 6522 |
 | `k325t/` | board top, bridge, SD emulator, HDMI, constraints, build scripts; `k325t/module/`: test copies of the X16 modules |
 | `sim/` | benches |
@@ -98,6 +99,7 @@ bitstream with the machine GPL-3.0.  Parts from other projects keep their licenc
 |---|---|---|
 | `vera/` | https://github.com/X16Community/vera-module v48.0.1 (`vera/UPSTREAM.md`) | MIT (`vera/LICENSE`), also for our changes there |
 | `cpu/kdyke65c02/` | https://github.com/kdyke/65xx (`cpu/kdyke65c02/PROVENANCE.md`) | MIT (in each source file) |
+| `cpu/p65c816/` (build option `X16_CPU816` only) | https://github.com/MiSTer-devel/SNES_MiSTer `rtl/65C816` (`cpu/p65c816/PROVENANCE.md`) | GPL-3.0 (`cpu/p65c816/LICENSE.SNES_MiSTer`) |
 | `sys/third_party/ikaopm/` | https://github.com/ika-musume/IKAOPM | BSD-2-Clause (`sys/third_party/ikaopm/LICENSE`) |
 | `sys/third_party/via6522/` | Gideon Zweijtzer, from https://github.com/MiSTer-devel/C64_MiSTer via https://github.com/MJoergen/C64MEGA65 (`sys/third_party/PROVENANCE.md`) | GPL-3.0 (file header) |
 | `k325t/vhdl/`, `k325t/rtl/bt656_video.v`, `k325t/rtl/linux_fb_x16.v` | https://github.com/beniacm/mega65-core-k325t-cm4, fork of https://github.com/MEGA65/mega65-core (`k325t/vhdl/SOURCES.md`) | LGPL-3.0 (`k325t/vhdl/LICENSE-mega65-core.txt`); the HDMI files LGPL-3.0-or-later |

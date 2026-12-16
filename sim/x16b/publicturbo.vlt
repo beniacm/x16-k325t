@@ -1,0 +1,3 @@
+`verilator_config
+// X16B_TURBO builds: the memories live in x16_turbo_core (sys.tcore)
+public_flat_rd -module "x16_turbo_core" -var "lowram"

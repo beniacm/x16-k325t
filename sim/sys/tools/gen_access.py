@@ -35,6 +35,24 @@ have = []
 for d in dbg:
     c = [n for n in names if n.endswith(d)]
     if len(c) >= 1: have.append((d.split('__DOT__')[-1], c[0]))
+# CPU816 builds: the 65C816's debug ports and the select
+p816 = [n for n in names if re.search(r'__DOT__p_dbg_\w+$', n)]
+if p816:
+    print('#define HAVE_P816 1')
+    for v in ('a', 'x', 'y', 'd', 's', 'pc', 'pbr', 'dbr', 'p', 'int'):
+        print(f'#define P816_{v.upper()}(R) ((unsigned)((R)->{find(rf"__DOT__p_dbg_{v}$")}))')
+    print(f'#define SEL816(R) ((unsigned)((R)->{find(r"__DOT__sel816$")}))')
+# YM busy flag (IKAOPM_reg write_busy) and the turbo build's strobe counters (X16_SIM_STROBES)
+yb = [n for n in names if re.search(r'__DOT__write_busy$', n)]
+if len(yb) == 1:
+    print('#define HAVE_YMBUSY 1')
+    print(f'#define YMBUSY(R) ((unsigned)((R)->{yb[0]}))')
+for key, pat in (('CVA', r'tcore__DOT__c_va$'), ('SIM_VIA', r'__DOT__sim_via_strobe$'), ('SIM_YM', r'__DOT__sim_ym_strobe$'),
+                 ('VBR', r'port__DOT__bus_read$'), ('VBW', r'port__DOT__bus_write$'),
+                 ('TARUN', r'__DOT__o_TIMERA_RUN$'), ('TAEN', r'__DOT__o_TIMERA_IRQ_EN$'), ('TACLK', r'__DOT__o_CLKA1$'),
+                 ('TAFLAG', r'__DOT__o_TIMERA_FLAG$'), ('SYSA', r'^x16_sys__DOT__a$'), ('SYSDO', r'^x16_sys__DOT__cpu_do$')):
+    c = [n for n in names if re.search(pat, n)]
+    if len(c) == 1: print(f'#define {key}(R) ((unsigned)((R)->{c[0]}))')
 print('#include <string>')
 print('static inline std::string dbg_state(Vx16_sys___024root *R) {')
 print('    char b[512]; int n = 0;')

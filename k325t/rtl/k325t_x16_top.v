@@ -31,7 +31,12 @@ module k325t_x16_top (
     wire clk16, clk250, clk25, clkbr, clk100;
     MMCME2_BASE #(
         .BANDWIDTH("OPTIMIZED"), .CLKIN1_PERIOD(20.0), .DIVCLK_DIVIDE(1), .CLKFBOUT_MULT_F(20.0),
+`ifdef X16_TRIAL_CLK0_DIV
+        // timing trial only (never a board build): the CPU-side clock at 1000 MHz / X16_TRIAL_CLK0_DIV
+        .CLKOUT0_DIVIDE_F(`X16_TRIAL_CLK0_DIV), .CLKOUT1_DIVIDE(4), .CLKOUT2_DIVIDE(40), .CLKOUT3_DIVIDE(6),
+`else
         .CLKOUT0_DIVIDE_F(62.5), .CLKOUT1_DIVIDE(4), .CLKOUT2_DIVIDE(40), .CLKOUT3_DIVIDE(6),
+`endif
         .CLKOUT4_DIVIDE(10)
     ) mmcm (
         .CLKIN1(clk_in), .CLKFBIN(clk_fb_b), .CLKFBOUT(clk_fb), .CLKFBOUTB(),
@@ -39,7 +44,30 @@ module k325t_x16_top (
         .CLKOUT3(), .CLKOUT3B(), .CLKOUT4(c100_u), .CLKOUT5(), .CLKOUT6(),
         .LOCKED(locked), .PWRDWN(1'b0), .RST(1'b0));
     BUFG b_fb  (.I(clk_fb), .O(clk_fb_b));
+`ifdef X16_TURBO
+    // turbo build: clk16 and clkf = 3 x clk16 from their own MMCM (VCO 1200 MHz: /75 = 16, /25 = 48 MHz), so
+    // every third clkf edge is a clk16 edge; MMCM 1's CLKOUT0 is then unused.
+    wire clk_fb3, clk_fb3_b, c16t_u, cf_u, locked3, clkf;
+    MMCME2_BASE #(
+        .BANDWIDTH("OPTIMIZED"), .CLKIN1_PERIOD(20.0), .DIVCLK_DIVIDE(1), .CLKFBOUT_MULT_F(24.0),
+        .CLKOUT0_DIVIDE_F(75.0), .CLKOUT1_DIVIDE(25)
+    ) mmcm16 (
+        .CLKIN1(clk_in), .CLKFBIN(clk_fb3_b), .CLKFBOUT(clk_fb3), .CLKFBOUTB(),
+        .CLKOUT0(c16t_u), .CLKOUT0B(), .CLKOUT1(cf_u), .CLKOUT1B(), .CLKOUT2(), .CLKOUT2B(),
+        .CLKOUT3(), .CLKOUT3B(), .CLKOUT4(), .CLKOUT5(), .CLKOUT6(),
+        .LOCKED(locked3), .PWRDWN(1'b0), .RST(1'b0));
+    BUFG b_fb3 (.I(clk_fb3), .O(clk_fb3_b));
+    BUFG b_16  (.I(c16t_u), .O(clk16));
+    BUFG b_f   (.I(cf_u),   .O(clkf));
+    // MMCM 1's 16 MHz output keeps one flip-flop, so that the main constraint file's clk16 (and its
+    // max_delay lines) still name an existing clock; nothing uses it
+    wire clk16_unused;
+    BUFG b_16u (.I(c16_u), .O(clk16_unused));
+    (* DONT_TOUCH = "true" *) reg keep16 = 1'b0;
+    always @(posedge clk16_unused) keep16 <= !keep16;
+`else
     BUFG b_16  (.I(c16_u),  .O(clk16));
+`endif
     BUFG b_250 (.I(c250_u), .O(clk250));
     BUFG b_25  (.I(c25_u),  .O(clk25));
     BUFG b_100 (.I(c100_u), .O(clk100));
@@ -72,8 +100,13 @@ module k325t_x16_top (
     wire [31:0] iprog_addr;
     wire        fl_act, fl_sck, fl_cs_n, fl_mosi;
 
+`ifdef X16_TURBO
+    x16_board #(.LINUX_FB(LINUX_FB)) board (
+        .clk16(clk16), .clkf(clkf), .clk25(clk25), .clk100(clk100), .clkbr(clkbr), .rst_async(!locked || !locked2 || !locked3),
+`else
     x16_board #(.LINUX_FB(LINUX_FB)) board (
         .clk16(clk16), .clk25(clk25), .clk100(clk100), .clkbr(clkbr), .rst_async(!locked || !locked2),
+`endif
         .sw_reset(!reset_button),
         .rk_sck(rk_sck), .rk_cs_n(rk_cs_n), .rk_mosi(rk_mosi), .rk_miso(rk_miso),
         .bt_clk(bt_clk_b), .bt_d(bt_d_i),

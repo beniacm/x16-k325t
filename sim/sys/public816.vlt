@@ -1,0 +1,4 @@
+`verilator_config
+// CPU816 builds: the 65C816's debug ports (simulation-only copy with sim/cpu816/dbgports.patch) and the select
+public_flat_rd -module "x16_sys" -var "p_dbg_*"
+public_flat_rd -module "x16_sys" -var "sel816"

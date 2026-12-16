@@ -1,0 +1,14 @@
+`verilator_config
+// TURBO builds: the strobe counters' sources and the YM busy flag (criteria T2)
+public_flat_rd -module "x16_turbo_core" -var "c_va"
+public_flat_rd -module "x16_sys" -var "sim_via_strobe"
+public_flat_rd -module "x16_sys" -var "sim_ym_strobe"
+public_flat_rd -module "vera_cpu_port" -var "bus_read"
+public_flat_rd -module "vera_cpu_port" -var "bus_write"
+public_flat_rd -module "IKAOPM_reg" -var "write_busy"
+public_flat_rd -module "IKAOPM_reg" -var "o_TIMERA_RUN"
+public_flat_rd -module "IKAOPM_reg" -var "o_TIMERA_IRQ_EN"
+public_flat_rd -module "IKAOPM_reg" -var "o_CLKA1"
+public_flat_rd -module "IKAOPM_timer" -var "o_TIMERA_FLAG"
+public_flat_rd -module "x16_sys" -var "a"
+public_flat_rd -module "x16_sys" -var "cpu_do"

@@ -39,10 +39,24 @@ double sc_time_stamp() { return 0; }
 static Vx16_sys *m;
 static Vx16_sys___024root *R;
 #include "vram_access.h"
+// x16c816: the turbo build has the memories and the CPU one level deeper (sys.tcore)
+#ifdef X16_TURBO
+#define SYSPATH(x) x16_board__DOT__sys__DOT__tcore__DOT__##x
+#define CPUPATH(x) x16_board__DOT__sys__DOT__tcore__DOT__cpu__DOT__##x
+#else
+#define SYSPATH(x) x16_board__DOT__sys__DOT__##x
+#define CPUPATH(x) x16_board__DOT__sys__DOT__cpu__DOT__##x
+#endif
 
 static uint64_t t = 0;
+#ifdef X16_TURBO
+// turbo build: clkf = 3 x clk16 phase-aligned; time unit 0.125 / 3 ns so that every clock has an integer half period
+static const uint64_t H16 = 750, H25 = 480, H100 = 120, HBR = 75, HBT = 222, HF = 250;
+static const double UNIT_NS = 0.125 / 3;
+#else
 static const uint64_t H16 = 250, H25 = 160, H100 = 40, HBR = 25, HBT = 74;   // clkbr ~160 MHz, bt_clk ~54 MHz
 static const double UNIT_NS = 0.125;
+#endif
 static int fails = 0;
 static void check(bool ok, const char *what) { printf("  %-62s %s\n", what, ok ? "ok" : "FAIL"); fflush(stdout); if (!ok) fails++; }
 
@@ -98,6 +112,9 @@ static void flash_model() {
 static void audio_reset() { audio_peak = 0; }
 static void step() {
     uint64_t n = std::min(std::min(std::min((t / H16 + 1) * H16, (t / H25 + 1) * H25), std::min((t / H100 + 1) * H100, (t / HBR + 1) * HBR)), (t / HBT + 1) * HBT);
+#ifdef X16_TURBO
+    n = std::min(n, (t / HF + 1) * HF);
+#endif
     t = n;
     int c25_old = m->clk25, bt_old = m->bt_clk;
     m->clk16  = (t / H16) & 1 ? 0 : 1;
@@ -105,6 +122,9 @@ static void step() {
     m->clk100 = (t / H100) & 1 ? 0 : 1;
     m->clkbr  = (t / HBR) & 1 ? 0 : 1;
     m->bt_clk = (t / HBT) & 1 ? 0 : 1;
+#ifdef X16_TURBO
+    m->clkf   = (t / HF) & 1 ? 0 : 1;
+#endif
     m->eval();
     flash_model();
     if (m->bt_clk && !bt_old) m->bt_d = bt_next();          // new byte after the rising edge
@@ -397,9 +417,9 @@ int main(int argc, char **argv) {
         bool done = false;
         while (now_s() < t0m + 12.0) {
             run_service(100e6);
-            if (R->x16_board__DOT__sys__DOT__lowram[0x706] == 0xA5 && count(screen(), "READY.", 2)) { done = true; break; }
+            if (R->SYSPATH(lowram)[0x706] == 0xA5 && count(screen(), "READY.", 2)) { done = true; break; }
         }
-        auto L = [&](int i) { return (int)R->x16_board__DOT__sys__DOT__lowram[0x700 + i]; };
+        auto L = [&](int i) { return (int)R->SYSPATH(lowram)[0x700 + i]; };
         printf("  ramtest after %.2f s: fitted errors %d (first bad bank %d, flag %d), unfitted banks failing %d (first %d), done %02x\n",
                now_s() - t0m, L(0) | L(1) << 8, L(2), L(3), L(4), L(5), L(6));
         check(done, "the RAM test ran to its end and BASIC is back at READY.");
@@ -643,7 +663,7 @@ int main(int argc, char **argv) {
             printf("  peek %04x: no answer\n", a); return std::vector<uint8_t>();
         };
         auto real = [&](uint16_t a) {                    // sys/'s own RAM (the bench may look inside)
-            std::vector<uint8_t> v; for (int i = 0; i < 64; i++) { int x = a + i; v.push_back(x < 0x9F00 ? R->x16_board__DOT__sys__DOT__lowram[x] : 0); } return v;
+            std::vector<uint8_t> v; for (int i = 0; i < 64; i++) { int x = a + i; v.push_back(x < 0x9F00 ? R->SYSPATH(lowram)[x] : 0); } return v;
         };
         check(ifver >= 5, "X16 interface version 5 (RAM peek)");
         auto p1 = peek(0x037B);
@@ -711,7 +731,7 @@ int main(int argc, char **argv) {
             std::deque<std::pair<int,int>> ring; uint64_t lim = t + (uint64_t)(2.0e9 / UNIT_NS); int last = -1;
             unsigned long n = 0;
             // the CPU's state just before and after the release (clk16 edges with ready, or rst edges)
-            #define CPU(x) R->x16_board__DOT__sys__DOT__cpu__DOT__##x
+            #define CPU(x) R->CPUPATH(x)
             int lines = 0, prst = -1;
             uint64_t t_in = t;
             while (t < lim && lines < 70) {
@@ -770,6 +790,65 @@ int main(int argc, char **argv) {
     printf("  t = %.3f s, SD reads %lu writes %lu\n", now_s(), sd_reads, sd_writes);
     check(dir, "directory lists the card's file (X16B_SD_FILE)");
 
+    if (getenv("X16B_CFG")) {                            // x16c816: CONFIG (mailbox 0B), STATUS 140 / 141, CPU select
+        printf("step C: CONFIG: CPU select through the bridge (takes effect at a machine reset), STATUS 140 / 141\n");
+        auto cpuq = [&](const char *tag) {                // the ROM's report: has_machine_property(0), carry -> "Q 1"
+            int before = count(screen(), "Q 1") + count(screen(), "Q 0");
+            type_text("POKE780,17:POKE781,0:SYS65195:PRINT\"Q\"PEEK(783)AND1\r");
+            double end = now_s() + 2.0; int r = -1;
+            while (now_s() < end && r < 0) {
+                run_service(20e6); auto sc = screen();
+                if (count(sc, "Q 1") + count(sc, "Q 0") > before) r = count(sc, "Q 1") > 0 && count(sc, "Q 1") + count(sc, "Q 0") > before ? -2 : -2;
+                if (r == -2) { // the newest result line decides
+                    for (int i = (int)sc.size() - 1; i >= 0; i--) if (sc[i] == "Q 1" || sc[i] == "Q 0") { r = sc[i] == "Q 1"; break; }
+                }
+            }
+            printf("  %s: the ROM reports %s\n", tag, r == 1 ? "a 65C816 (Q 1)" : r == 0 ? "a 65C02 (Q 0)" : "nothing");
+            wait_text("READY.", 1, 0.5);
+            return r;
+        };
+        auto reset_machine = [&]() {
+            input_frame(0x01); run_ns(2e6); input_frame(0x00);
+            for (int i = 0; i < 60 && m->machine_reset_out; i++) run_service(1e6);
+            run_service(900e6);                            // banner and READY again
+        };
+        auto st = status();
+        printf("  STATUS 140 = %02x, 141 = %02x\n", st[140], st[141]);
+        check((st[141] & 0x40) && !(st[141] & 0x10), "141: b6 = CPU816 option present, b4 = 0 (65C02 runs after configuration)");
+        check(cpuq("select 0 at configuration") == 0, "65C02 runs after configuration");
+        core_put({0x0B, 0x10}); run_service(2e6);
+        st = status();
+        printf("  after CONFIG 10: STATUS 140 = %02x, 141 = %02x\n", st[140], st[141]);
+        check(st[140] == 0x10 && !(st[141] & 0x10), "140 echoes 10; 141 b4 still 0 (no change before a reset)");
+        check(cpuq("select 1, no reset yet") == 0, "the 65C02 still runs");
+        reset_machine();
+        st = status();
+        printf("  after the reset: STATUS 141 = %02x\n", st[141]);
+        check(st[141] & 0x10, "141 b4 = 1: the 65C816 runs");
+        check(count(screen(), "READY.") >= 1, "banner + READY after the reset");
+        check(cpuq("select 1 after the reset") == 1, "the ROM reports a 65C816");
+        core_put({0x0B, 0x00}); run_service(2e6);
+        reset_machine();
+        st = status();
+        check(!(st[141] & 0x10), "CONFIG 00 + reset: 141 b4 = 0");
+        check(cpuq("select 0 after the reset") == 0, "the ROM reports a 65C02 again");
+#ifdef X16_TURBO
+        printf("step T: CONFIG speed: STATUS 141 b1:0 in effect, cleared by a machine reset\n");
+        check((st[141] & 0x80) && (st[141] & 3) == 0, "141: b7 = turbo option present, speed 0 after the reset");
+        core_put({0x0B, 0x02}); run_service(5e6);
+        st = status();
+        printf("  after CONFIG 02: STATUS 140 = %02x, 141 = %02x\n", st[140], st[141]);
+        check((st[141] & 3) == 2, "141 b1:0 = 2 (24 MHz in effect)");
+        type_text("PRINT 6*7\r");
+        check(wait_text(" 42", 2, 1.0), "PRINT 6*7 -> 42 at 24 MHz");
+        reset_machine();
+        st = status();
+        printf("  after the reset: STATUS 140 = %02x, 141 = %02x\n", st[140], st[141]);
+        check((st[141] & 3) == 0, "a machine reset clears the speed (8 MHz)");
+#endif
+        printf("X16B SIM %s (%d failures)\n", fails ? "FAIL" : "PASS", fails);
+        return fails ? 1 : 0;
+    }
     bool fast = getenv("X16B_FAST") != nullptr;        // only the top-3d steps after READY (pads, x16prg, NMI, picture)
     if (!fast) {
     printf("step 4b: SAVE from the X16 (CMDR-DOS writes through the bridge), NEW, LOAD, LIST\n");
@@ -796,7 +875,7 @@ int main(int argc, char **argv) {
         printf("  BSAVE of $0400-$9EFF (39,680 bytes), DOS MD / R / S\n");
         {
             FILE *f = fopen(getenv("X16B_SNAP") ? getenv("X16B_SNAP") : "/dev/null", "wb");
-            if (f) { for (int a = 0x400; a < 0x9F00; a++) fputc(R->x16_board__DOT__sys__DOT__lowram[a], f); fclose(f); }
+            if (f) { for (int a = 0x400; a < 0x9F00; a++) fputc(R->SYSPATH(lowram)[a], f); fclose(f); }
         }
         unsigned long w1 = sd_writes;
         type_text("BSAVE\"BIG.BIN\",8,0,$0400,$9F00\r"); wait_text("READY.", 9, 6.0);
@@ -948,7 +1027,7 @@ int main(int argc, char **argv) {
             f.insert(f.end(), d.begin(), d.end()); core_put(f); run_ns(100000);
         };
         halt(1);
-        uint8_t ol = R->x16_board__DOT__sys__DOT__lowram[0x318], oh = R->x16_board__DOT__sys__DOT__lowram[0x319];
+        uint8_t ol = R->SYSPATH(lowram)[0x318], oh = R->SYSPATH(lowram)[0x319];
         printf("  NMINV ($0318) = $%02X%02X\n", oh, ol);
         ram(0x0500, {0x00});
         ram(0x0600, {0xEE, 0x00, 0x05, 0x6C, 0x10, 0x06});   // INC $0500 : JMP ($0610) = the KERNAL's NMI routine

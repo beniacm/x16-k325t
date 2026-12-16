@@ -23,6 +23,13 @@
 // Written for the x16-k325t project, 2026-12-04.  MIT licence (the third-party blocks keep theirs:
 // kdyke 65C02 MIT, VERA MIT, IKAOPM BSD-2, VIA 6522 by Gideon Zweijtzer GPL-3.0).
 `default_nettype none
+// X16_VA: the bus carries a valid-address flag (65C816 internal cycles; the turbo build's 8 MHz bus)
+`ifdef X16_CPU816
+`define X16_VA
+`endif
+`ifdef X16_TURBO
+`define X16_VA
+`endif
 
 module x16_sys #(
     parameter ROM_BANKS   = 32,          // ROM banks backed by memory (16 KB each)
@@ -102,6 +109,20 @@ module x16_sys #(
     input  wire [20:0] ram_waddr,
     input  wire  [7:0] ram_wdata,
 
+`ifdef X16_CPU816
+    // CPU select (build option X16_CPU816): 0 = kdyke 65C02, 1 = P65C816.  Sampled while the machine is in
+    // reset (rst), so a change takes effect only at the next machine reset; cpu_is816 = the running CPU.
+    input  wire        cpu_sel816,
+    output wire        cpu_is816,
+`endif
+`ifdef X16_TURBO
+    // switchable CPU speed (build option X16_TURBO, sys/x16_turbo_core.v): clkf = 3 x clk16, phase-aligned;
+    // speed 0 = 8 MHz, 1 = 16 MHz, 2 = 24 MHz (clk16 register; the board clears it at every machine reset);
+    // speed_now = the speed in effect.  The dbg_* outputs are then in the clkf domain.
+    input  wire        clkf,
+    input  wire  [1:0] speed,
+    output wire  [1:0] speed_now,
+`endif
     // debug / bench
     output wire        dbg_sync,          // opcode fetch cycle completes this clk16 (with dbg_ce)
     output wire        dbg_ce,
@@ -140,10 +161,18 @@ module x16_sys #(
     reg   [2:0] wait_cnt = 3'd0;
     reg         waited = 1'b0;          // this cycle's stretch has been set up
     wire        slow = (a[15:5] == 11'b1001_1111_010) || (a[15:0] >= 16'h9FA0 && a[15:0] <= 16'h9FFF);
+`ifdef X16_VA
+    wire        cpu_va;           // valid address: always 1 for the 65C02; the 65C816's VDA | VPA; turbo: on the 8 MHz bus
+    wire        va_next;
+    wire        need_wait = slow && cpu_va && !waited && (WAIT_SLOW != 0);
+`else
     wire        need_wait = slow && !waited && (WAIT_SLOW != 0);
+`endif
     wire        halt_hold = cpu_halt && cpu_sync;          // stretch the opcode fetch cycle (RDY)
     wire        cpu_ce = cyc_end && (wait_cnt == 3'd0) && !need_wait && !rst && !halt_hold;
+`ifndef X16_TURBO
     assign      cpu_halted = halt_hold && !rst;
+`endif
     // the access strobe of the current CPU cycle is "final" in its completing 8 MHz cycle
     wire        final_cyc = (wait_cnt == 3'd0) && !need_wait;
 
@@ -158,6 +187,107 @@ module x16_sys #(
         end
     end
 
+`ifdef X16_TURBO
+    // ---- the CPU side runs on clkf (sys/x16_turbo_core.v); here: its 8 MHz bus
+    wire  [7:0] io_q;
+    wire        t_halted;
+    wire  [7:0] t_ram_bank, t_rom_bank;
+`ifdef X16_CPU816
+    localparam T_CPU816 = 1;
+    wire        t_sel_in = cpu_sel816;
+    wire        t_is816;
+    assign      cpu_is816 = t_is816;
+`else
+    localparam T_CPU816 = 0;
+    wire        t_sel_in = 1'b0;
+    wire        t_is816;
+`endif
+`ifdef X16_TURBO_CTL
+    localparam T_CTL = 1;
+`else
+    localparam T_CTL = 0;
+`endif
+    x16_turbo_core #(.K(3), .CPU816(T_CPU816), .TURBO_CTL(T_CTL), .ROM_BANKS(ROM_BANKS), .ROM_HEX(ROM_HEX),
+                     .RAM_BANKS(RAM_BANKS), .HIRAM_OPEN(HIRAM_OPEN)) tcore(
+        .clk16(clk16), .clkf(clkf), .rst(rst), .phi2(phi2), .io_done((wait_cnt == 3'd0) && !need_wait),
+        .speed(speed), .sel816_in(t_sel_in), .sel816(t_is816), .irq_n(irq_n), .nmi(nmi_cpu),
+        .cpu_halt(cpu_halt), .cpu_halted(t_halted),
+        .rom_we(rom_we), .rom_addr(rom_addr), .rom_data(rom_data),
+        .ram_we(ram_we), .ram_waddr(ram_waddr), .ram_wdata(ram_wdata),
+        .io_q(io_q), .io_a(a), .io_we(cpu_we), .io_do(cpu_do), .io_va(cpu_va),
+        .io_a_next(a_next), .io_we_next(cpu_we_next), .io_va_next(va_next), .speed_now(speed_now),
+        .dbg_sync(dbg_sync), .dbg_ce(dbg_ce), .dbg_addr(dbg_addr), .dbg_we(dbg_we), .dbg_wdata(dbg_wdata),
+        .ram_bank(t_ram_bank), .rom_bank(t_rom_bank));
+    assign cpu_sync = 1'b0;               // halt is handled in tcore
+    assign cpu_vp   = 1'b0;
+    assign cpu_halted = t_halted;
+`elsif X16_CPU816
+    // ---- two CPUs, one runs (the other is held in reset with its clock enable off; outputs muxed)
+    reg sel816 = 1'b0;
+    always @(posedge clk16) if (rst) sel816 <= cpu_sel816;
+    assign cpu_is816 = sel816;
+
+    wire [15:0] k_a, k_a_next;
+    wire  [7:0] k_do;
+    wire        k_we, k_we_next, k_sync, k_vp;
+    cpu6502 cpu(.clk(clk16), .reset(rst || sel816), .nmi(nmi_cpu), .irq(!irq_n), .ready(cpu_ce && !sel816),
+                .write(k_we), .write_next(k_we_next), .sync(k_sync), .address(k_a), .address_next(k_a_next),
+                .data_i(cpu_di), .data_o(k_do), .data_o_next(), .cpu_state(), .t(), .cpu_int(),
+                .vector_pull(k_vp));
+
+    // The 65C816 (cpu/p65c816) registers everything at its clock edge and drives its bus from registers, so
+    // it has no "next address" output.  It is clocked on the FALLING clk16 edge in the middle of the second
+    // half of the CPU cycle (CE = cpu_ce: the same completing cycles as the 65C02; nothing cpu_ce depends on
+    // changes between that edge and the cycle end).  Its bus outputs for the coming cycle are then valid
+    // half a clk16 before the cycle-start edge: they are a_next / cpu_we_next for VERA's port, and registered
+    // at the cycle-start edge they are a / cpu_we / cpu_do for everything else, exactly as the 65C02's.
+    // It samples its data input at that falling edge, half a clk16 after every source of cpu_di has been
+    // registered (memories and VERA's read sample at cyc_mid, VIA / YM data registered every clk16).
+    // Bank byte A[23:16] ignored (only bank 0, as on the X16 board).  Device strobes and writes need VDA | VPA:
+    // internal cycles (VDA = VPA = 0) touch nothing (the 65C02's dummy cycles are real reads, as before).
+    wire        p_clk = ~clk16;
+    wire [23:0] p_a_out;
+    wire  [7:0] p_d_out;
+    wire        p_we_n, p_vda, p_vpa, p_vpb_n;
+    reg  [15:0] p_a = 16'd0;
+    reg   [7:0] p_do = 8'd0;
+    reg         p_we = 1'b0, p_va = 1'b0, p_sync = 1'b0, p_vp = 1'b0;
+`ifdef X16_SIM_DBG816
+    wire [15:0] p_dbg_a, p_dbg_x, p_dbg_y, p_dbg_d, p_dbg_s, p_dbg_pc;
+    wire  [7:0] p_dbg_pbr, p_dbg_dbr;
+    wire  [8:0] p_dbg_p;
+    wire        p_dbg_int;
+`endif
+    P65C816 cpu816(.CLK(p_clk), .RST_N(!(rst || !sel816)), .CE(cpu_ce && sel816), .RDY_IN(1'b1),
+                   .NMI_N(!nmi_cpu), .IRQ_N(irq_n), .ABORT_N(1'b1), .D_IN(cpu_di), .D_OUT(p_d_out),
+                   .A_OUT(p_a_out), .WE(p_we_n), .RDY_OUT(), .VPA(p_vpa), .VDA(p_vda), .MLB(), .VPB(p_vpb_n)
+`ifdef X16_SIM_DBG816
+                   , .DBG_A(p_dbg_a), .DBG_X(p_dbg_x), .DBG_Y(p_dbg_y), .DBG_D(p_dbg_d), .DBG_S(p_dbg_s),
+                   .DBG_PC(p_dbg_pc), .DBG_PBR(p_dbg_pbr), .DBG_DBR(p_dbg_dbr), .DBG_P(p_dbg_p),
+                   .DBG_INT(p_dbg_int)
+`endif
+                   );
+    always @(posedge clk16) begin
+        p_a <= p_a_out[15:0]; p_do <= p_d_out; p_we <= !p_we_n;
+        p_va <= p_vda || p_vpa; p_sync <= p_vda && p_vpa; p_vp <= !p_vpb_n;
+    end
+
+    assign a           = sel816 ? p_a : k_a;
+    assign a_next      = sel816 ? p_a_out[15:0] : k_a_next;
+    assign cpu_we      = sel816 ? p_we : k_we;
+    assign cpu_we_next = sel816 ? !p_we_n : k_we_next;
+    assign cpu_do      = sel816 ? p_do : k_do;
+    assign cpu_sync    = sel816 ? p_sync : k_sync;
+    assign cpu_vp      = sel816 ? p_vp : k_vp;
+    assign cpu_va      = sel816 ? p_va : 1'b1;
+    assign va_next     = sel816 ? (p_vda || p_vpa) : 1'b1;
+
+    assign dbg_sync = cpu_sync;
+    assign dbg_ce   = cpu_ce;
+    assign dbg_addr = a;
+    assign dbg_we   = cpu_we && cpu_ce && cpu_va;
+    assign dbg_wdata = cpu_do;
+`else
     cpu6502 cpu(.clk(clk16), .reset(rst), .nmi(nmi_cpu), .irq(!irq_n), .ready(cpu_ce),
                 .write(cpu_we), .write_next(cpu_we_next), .sync(cpu_sync), .address(a), .address_next(a_next),
                 .data_i(cpu_di), .data_o(cpu_do), .data_o_next(), .cpu_state(), .t(), .cpu_int(),
@@ -168,6 +298,7 @@ module x16_sys #(
     assign dbg_addr = a;
     assign dbg_we   = cpu_we && cpu_ce;
     assign dbg_wdata = cpu_do;
+`endif
 
     // ------------------------------------------------------------------ decode
     wire sel_ram    = a < 16'h9F00;
@@ -178,7 +309,12 @@ module x16_sys #(
     wire sel_ym     = sel_io && a[7:5] == 3'b010;
     wire sel_hiram  = a[15:13] == 3'b101;
     wire sel_rom    = a[15:14] == 2'b11;
+`ifndef X16_TURBO
+`ifdef X16_CPU816
+    wire wr_now     = cpu_we && cpu_ce && cpu_va;  // a write completes at this edge (65C816: not in internal cycles)
+`else
     wire wr_now     = cpu_we && cpu_ce;            // a write completes at this edge
+`endif
 
     // bank registers (also written through to RAM, as the emulator does; reads come from RAM)
     reg [7:0] ram_bank = 8'd0, rom_bank = 8'd0;
@@ -238,6 +374,12 @@ module x16_sys #(
         for (i = 0; i < (1 << (HB + 13)); i = i + 1) hiram[i] = 8'h00;
     end
 
+`else
+    assign dbg_ram_bank = t_ram_bank;
+    assign dbg_rom_bank = t_rom_bank;
+    integer i;
+`endif
+
     // ------------------------------------------------------------------ VIA1 / VIA2
     wire [7:0] via1_q, via2_q;
     wire       via1_irq, via2_irq;
@@ -246,7 +388,11 @@ module x16_sys #(
     // VIA ports: rising = clk16 edge into PHI2 high, falling = end of every 8 MHz cycle (the VIA's
     // PHI2 keeps running while the CPU waits for slow I/O); ren / wen only in the completing cycle.
     iecdrv_via6522 via1(.clock(clk16), .rising(cyc_mid), .falling(cyc_end), .reset(rst),
+`ifdef X16_VA
+        .addr(a[3:0]), .wen(sel_via1 && cpu_va && cpu_we && final_cyc), .ren(sel_via1 && cpu_va && !cpu_we && final_cyc),
+`else
         .addr(a[3:0]), .wen(sel_via1 && cpu_we && final_cyc), .ren(sel_via1 && !cpu_we && final_cyc),
+`endif
         .data_in(cpu_do), .data_out(via1_q), .phi2_ref(),
         .port_a_o(via1_pa_o), .port_a_t(via1_pa_t), .port_a_i(via1_pa_i),
         .port_b_o(via1_pb_o), .port_b_t(via1_pb_t), .port_b_i(via1_pb_i),
@@ -254,7 +400,11 @@ module x16_sys #(
         .cb2_o(), .cb2_i(1'b1), .cb2_t(), .irq(via1_irq));
     generate if (HAVE_VIA2) begin : g_via2
         iecdrv_via6522 via2(.clock(clk16), .rising(cyc_mid), .falling(cyc_end), .reset(rst),
+`ifdef X16_VA
+            .addr(a[3:0]), .wen(sel_via2 && cpu_va && cpu_we && final_cyc), .ren(sel_via2 && cpu_va && !cpu_we && final_cyc),
+`else
             .addr(a[3:0]), .wen(sel_via2 && cpu_we && final_cyc), .ren(sel_via2 && !cpu_we && final_cyc),
+`endif
             .data_in(cpu_do), .data_out(via2_q), .phi2_ref(),
             .port_a_o(), .port_a_t(), .port_a_i(8'hFF), .port_b_o(), .port_b_t(), .port_b_i(8'hFF),
             .ca1_i(1'b1), .ca2_o(), .ca2_i(1'b1), .ca2_t(), .cb1_o(), .cb1_i(1'b1), .cb1_t(),
@@ -331,7 +481,11 @@ module x16_sys #(
     // the cycle start) is captured at the middle edge together with the read sample, which the CPU then
     // uses at the cycle end, one clk16 later: clk25 -> clk16 only through the port's ASYNC_REG sample, as
     // in milestone 1.  VERA is never a slow-I/O address, so its access cycle always completes.
+`ifdef X16_VA
+    wire        vsel_next = (a_next[15:5] == 11'b1001_1111_001) && va_next && !rst;
+`else
     wire        vsel_next = (a_next[15:5] == 11'b1001_1111_001) && !rst;
+`endif
     wire        v_cs  = VERA_BUS ? (phi2 ? vsel_next   : sel_vera) : (sel_vera && final_cyc);
     wire        v_we  = VERA_BUS ? (phi2 ? cpu_we_next : cpu_we)   : cpu_we;
     wire [4:0]  v_a   = VERA_BUS ? (phi2 ? a_next[4:0] : a[4:0])   : a[4:0];
@@ -350,7 +504,11 @@ module x16_sys #(
     wire signed [15:0] ym_l, ym_r;
     wire        ym_tgl;
     x16_ym #(.PHASE_INC(YM_PHASE_INC)) ym(
+`ifdef X16_VA
+        .clk(clk16), .rst(rst), .cs(sel_ym && cpu_va), .final_cyc(final_cyc), .cyc_end(cyc_end),
+`else
         .clk(clk16), .rst(rst), .cs(sel_ym), .final_cyc(final_cyc), .cyc_end(cyc_end),
+`endif
         .we(cpu_we), .a0(a[0]), .d(cpu_do), .q(ym_q), .irq_n(ym_irq_n), .left(ym_l), .right(ym_r),
         .sample_toggle(ym_tgl));
 
@@ -365,6 +523,18 @@ module x16_sys #(
     // ------------------------------------------------------------------ read data
     // memory data from the cyc_mid registers; VIA data registered by the VIA every clk16 from the
     // live address; VERA read data is sampled by the CPU at the end of the cycle (see the adapter).
+`ifdef X16_TURBO
+    // turbo: the I/O part only (memories are in tcore), from the 8 MHz bus
+    reg [7:0] io_qr;
+    assign io_q = io_qr;
+    always @* begin
+        if (sel_via1)           io_qr = via1_q;
+        else if (sel_via2)      io_qr = via2_q;
+        else if (sel_vera)      io_qr = vera_q;
+        else if (sel_ym)        io_qr = ym_q;
+        else                    io_qr = 8'h9F;              // open bus
+    end
+`else
     always @* begin
         if (a == 16'h0000)      cpu_di = lowram_q;          // = last value written ($0000/$0001 write through)
         else if (sel_ram)       cpu_di = lowram_q;
@@ -377,6 +547,13 @@ module x16_sys #(
         else if (rom_bank_eff < 8'd32) cpu_di = rom_q;
         else                    cpu_di = a[15:8];           // cartridge space: open bus
     end
+`endif
+`ifdef X16_SIM_STROBES
+    // simulation only: one pulse per device access as the device takes it (VIA1 at the cycle end of its
+    // completing cycle; YM write at the end of the stretched access)
+    wire sim_via_strobe = sel_via1 && cpu_va && final_cyc && cyc_end;
+    wire sim_ym_strobe  = sel_ym && cpu_va && cpu_we && final_cyc && cyc_end;
+`endif
 endmodule
 
 `default_nettype wire

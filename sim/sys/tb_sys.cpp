@@ -15,6 +15,14 @@
 // releases it; "@RESET n" holds reset_in for n clk16; "@NMI n" holds nmi_button high for n clk16; "@KEY k" queues
 // one raw SMC key code (IBM key number, bit 7 = release).  SYS_WATCH_PC = address: an event "pc_hit" at every
 // opcode fetch there with ROM bank 0 (e.g. the KERNAL's NMI handler).
+// x16c816 additions: SYS_CYCLOG = file: one 8-byte record per completed CPU cycle (u32 clk16 count, u16 address,
+// u8 write data, u8 flags b0 write b1 opcode fetch) -- the cycle-identity check (criteria S4 / T1).
+// CPU816 builds (sim/sys/build.sh CPU816=1): SYS_CPU816 = the CPU select at power-up (0 = 65C02, 1 = 65C816);
+// action "@SEL n" sets the select (effective at the next machine reset), "@SELD f v" sets it to v f frames later
+// without waiting (to change it while a program runs); "@WAIT n" waits n frames; the instruction log (SYS_TRACE_N) then
+// writes 20-byte records for the 65C816 (u16 pc, u8 pbr, u8 rom bank, u16 a x y s d, u16 p (bit 8 = E), u8 dbr,
+// u8 0, u16 0) and 8-byte records (as before) while the 65C02 runs; trace.bin starts with nothing extra, the
+// record size follows the CPU that ran at power-up (the select does not change within a traced run).
 #include "Vx16_sys.h"
 #include "Vx16_sys___024root.h"
 #include "verilated.h"
@@ -97,7 +105,12 @@ static void type_text(const char *s) {
 
 // ---------------------------------------------------------------- bench state (saved in checkpoints)
 struct BenchState {
+#ifdef X16_TURBO
+    long t16 = 9, t25 = 0; int clk16 = 0, clk25 = 0;     // turbo: time unit 0.125 / 3 ns (clkf = 3 x clk16)
+    long tF = 9; int clkF = 0;
+#else
     long t16 = 3, t25 = 0; int clk16 = 0, clk25 = 0;
+#endif
     long n16 = 0, n25 = 0, instr = 0, frame = 0, jiffies = 0;
     int fx = 0, fy = 0, prev_vs = 0, prev_de = 0;
     int phase = 0; long next_key_t = 0; int last_ready_count = 0;
@@ -161,12 +174,34 @@ int main(int argc, char **argv) {
     sd.late_after_token = (int)opt_i("SYS_SD_LATE", 0);
 
     BenchState b;
+#ifdef X16_TURBO
+    const long h16 = 750, h25 = 480, hF = 250;                        // 0.125 / 3 ns units
+    const double TU = 0.125e-9 / 3;
+    top->speed = opt_i("SYS_SPEED", 0) & 3;
+#else
     const long h16 = (long)(250.0 / cpu_scale + 0.5), h25 = 160;     // 0.125 ns units
+    const double TU = 0.125e-9;
+#endif
+    // x16c816 measurement aids: SYS_MARK_ADDR (default $9EF0): a CPU write there -> event "mark <value> <ns>"
+    // with the counts below since the previous mark; SYS_IRQLOG = 1: events at every edge of the CPU's IRQ
+    // line; SYS_YMLOG = 1: events at every edge of the YM's busy flag (IKAOPM write_busy).
+    // Counts (turbo builds with X16_SIM_STROBES): CPU cycles at VERA / VIA1 / YM addresses vs the strobes the
+    // devices got (VERA port strobes, VIA1 accesses, YM writes).
+    long mark_addr = opt_i("SYS_MARK_ADDR", 0x9EF0);
+    int irqlog_on = (int)opt_i("SYS_IRQLOG", 0), ymlog_on = (int)opt_i("SYS_YMLOG", 0);
+    int prev_irq = 1, prev_ymb = 0;
+    long c_vera_cpu = 0, c_vera_dev = 0, c_via_cpu = 0, c_via_dev = 0, c_ym_cpu = 0, c_ym_dev = 0;
+    int prev_vbr = 0, prev_vbw = 0;
     top->clk16 = 0; top->clk25 = 0; top->reset_in = 1;
     top->kbd_valid = 0; top->mse_valid = 0; top->pwr_long_press = 0; top->rom_we = 0;
     top->rtc_set = 0; top->rtc_nv_clear_dirty = 0; top->rtc_nv_addr = 0; top->sd_miso = 1;
     top->rtc_nv_we = 0; top->rtc_nv_waddr = 0; top->rtc_nv_wdata = 0;
     top->cpu_halt = 0; top->ram_we = 0; top->ram_waddr = 0; top->ram_wdata = 0; top->nmi_button = 0;
+#ifdef X16_CPU816
+    top->cpu_sel816 = opt_i("SYS_CPU816", 0) ? 1 : 0;
+#endif
+    FILE *cyclog = nullptr;
+    {   std::string fn = opt_s("SYS_CYCLOG", ""); if (!fn.empty()) cyclog = fopen(fn.c_str(), "wb"); }
     top->snes_present = (uint8_t)opt_i("SYS_SNES_PRESENT", 0);
     {   uint64_t btn = 0;
         for (int n = 0; n < 4; n++) { char nm[32]; snprintf(nm, sizeof nm, "SYS_SNES_BTN%d", n); btn |= (uint64_t)(opt_i(nm, 0) & 0xFFF) << (12 * n); }
@@ -183,6 +218,7 @@ int main(int argc, char **argv) {
     std::deque<std::pair<uint32_t, uint8_t>> ramq;     // pending RAM-port writes
     long halt_t0 = -1, reset_hold = 0, nmi_hold = 0; bool action_busy = false;
     long watch_pc = opt_i("SYS_WATCH_PC", -1);
+    long sel_at = -1; int sel_val = 0; long wait_frames = 0;
     top->eval();
     if (!restore.empty()) {
         VerilatedRestore rs; rs.open((restore + ".model").c_str()); rs >> *top; rs.close();
@@ -201,7 +237,7 @@ int main(int argc, char **argv) {
     FILE *aud = open_out(out + "/audio_48828.s16", b.aud_size, append);
     if (!restore.empty() && !append) {
         FILE *f = fopen((out + "/restore_base.txt").c_str(), "w");
-        fprintf(f, "restored %s frame %ld audio_samples %ld t %.9f\n", restore.c_str(), b.frame, b.aud_size / 4, std::min(b.t16, b.t25) * 0.125e-9);
+        fprintf(f, "restored %s frame %ld audio_samples %ld t %.9f\n", restore.c_str(), b.frame, b.aud_size / 4, std::min(b.t16, b.t25) * TU);
         fclose(f);
     }
 
@@ -209,7 +245,7 @@ int main(int argc, char **argv) {
     long dbg_from = opt_i("SYS_DBG_FROM", 0), dbg_to = opt_i("SYS_DBG_TO", 0);
 #endif
     auto wall0 = std::chrono::steady_clock::now();
-    double tnow = std::min(b.t16, b.t25) * 0.125e-9;
+    double tnow = std::min(b.t16, b.t25) * TU;
     double next_ckpt = ckpt_s > 0 ? (floor(tnow / ckpt_s + 1e-9) + 1) * ckpt_s : 1e30;
     double next_prog = floor(tnow) + 1;
     long ckpt_idx = 0;
@@ -236,14 +272,86 @@ int main(int argc, char **argv) {
             fclose(f); fflush(ev);
             next_prog += 1;
         }
+        auto cpu_cycle = [&](int ce, int sync, uint16_t pc, int we, uint8_t wd, int intg_) {
+            if (!ce) return;
+            if (cyclog) {
+                uint8_t rec[8] = { (uint8_t)b.n16, (uint8_t)(b.n16 >> 8), (uint8_t)(b.n16 >> 16), (uint8_t)(b.n16 >> 24),
+                                   (uint8_t)pc, (uint8_t)(pc >> 8), wd, (uint8_t)((we ? 1 : 0) | (sync ? 2 : 0)) };
+                fwrite(rec, 1, 8, cyclog);
+            }
+            if (we && pc == mark_addr) {
+                evt("mark %02x %.1f ns vera %ld/%ld via %ld/%ld ym %ld/%ld", wd, tnow * 1e9,
+                    c_vera_cpu, c_vera_dev, c_via_cpu, c_via_dev, c_ym_cpu, c_ym_dev);
+                c_vera_cpu = c_vera_dev = c_via_cpu = c_via_dev = c_ym_cpu = c_ym_dev = 0;
+            }
+#ifdef X16_SIM_STROBES
+            if (CVA(R)) {
+                if (pc >= 0x9F20 && pc <= 0x9F3F) c_vera_cpu++;
+                if (pc >= 0x9F00 && pc <= 0x9F0F) c_via_cpu++;
+                if (pc >= 0x9F40 && pc <= 0x9F5F && we) c_ym_cpu++;
+            }
+#endif
+            (void)sync; (void)intg_;
+        };
+#ifdef X16_TURBO
+        long tn = std::min(std::min(b.t16, b.t25), b.tF);
+        if (b.tF == tn) {
+            b.clkF ^= 1; top->clkf = b.clkF;
+            if (b.clkF) {
+                int ce = top->dbg_ce, sync = top->dbg_sync, we = top->dbg_we; uint16_t pc = top->dbg_addr;
+                uint8_t wd = top->dbg_wdata;
+                cpu_cycle(ce, sync, pc, we, wd, 0);
+                if (ce && sync) {
+                    b.instr++;
+                    if (pc == 0xE94C && top->dbg_rom_bank == 0) b.jiffies++;
+                    if (pc == watch_pc) evt("pc_hit %04lx", watch_pc);
+                }
+            }
+            b.tF += hF;
+            if (b.t16 != tn) { top->eval(); goto step_done; }
+        }
+#else
         long tn = std::min(b.t16, b.t25);
+#endif
         if (b.t16 == tn) {
             b.clk16 ^= 1;
             if (b.clk16) {
+#ifdef X16_TURBO
+                int ce = 0, sync = 0;                       // the CPU side is sampled at clkf edges
+#else
                 int ce = top->dbg_ce, sync = top->dbg_sync;
+#endif
                 uint16_t pc = top->dbg_addr;
                 int intg = CPU_INTG(R);
+#ifdef HAVE_P816
+                bool is816 = SEL816(R);
+                if (is816) intg = P816_INT(R);
+#endif
                 int we = top->dbg_we; uint8_t wd = top->dbg_wdata;
+                cpu_cycle(ce, sync, pc, we, wd, intg);
+                if (irqlog_on && top->dbg_irq_n != prev_irq) { evt("irq %s %.1f ns", top->dbg_irq_n ? "rise" : "fall", tnow * 1e9); prev_irq = top->dbg_irq_n; }
+#ifdef HAVE_YMBUSY
+                if (ymlog_on && (int)YMBUSY(R) != prev_ymb) {
+                    prev_ymb = YMBUSY(R); evt("ymbusy %d %.1f ns", prev_ymb, tnow * 1e9);
+                }
+#ifdef TAFLAG
+                if (ymlog_on) {
+                    static unsigned prev_ta = 0xFFFF;
+                    unsigned ta = TARUN(R) | TAEN(R) << 1 | TAFLAG(R) << 2 | TACLK(R) << 3;
+                    if (ta != prev_ta) { evt("ym timer A: run %u irq_en %u flag %u clka1 %02x", TARUN(R), TAEN(R), TAFLAG(R), TACLK(R)); prev_ta = ta; }
+                }
+#endif
+#endif
+#ifdef X16_SIM_STROBES
+                if (SIM_VIA(R)) c_via_dev++;
+                if (SIM_YM(R)) {
+                    c_ym_dev++;
+#ifdef SYSA
+                    if (ymlog_on) evt("ymw %04x %02x busy %u %.1f ns", SYSA(R), SYSDO(R), YMBUSY(R), tnow * 1e9);
+#endif
+                }
+                { int vr = VBR(R), vw = VBW(R); if (vr && !prev_vbr) c_vera_dev++; if (vw && !prev_vbw) c_vera_dev++; prev_vbr = vr; prev_vbw = vw; }
+#endif
                 top->kbd_valid = 0;
                 if (!keyq.empty() && b.n16 >= b.next_key_t && !top->kbd_full) {
                     top->kbd_code = keyq.front(); keyq.pop_front(); top->kbd_valid = 1;
@@ -288,8 +396,19 @@ int main(int argc, char **argv) {
                     fprintf(irqlog, "%ld %04x S=%02x P=%02x t=%.9f\n", b.instr, pc, CPU_S(R), CPU_P(R), tnow);
                 if (ce && sync && !intg) {
                     if (trf && b.instr < trace_n) {
+#ifdef HAVE_P816
+                      if (is816) {
+                        unsigned v[5] = { P816_A(R), P816_X(R), P816_Y(R), P816_S(R), P816_D(R) };
+                        uint8_t rec[20] = { (uint8_t)pc, (uint8_t)(pc >> 8), (uint8_t)P816_PBR(R), top->dbg_rom_bank };
+                        for (int k = 0; k < 5; k++) { rec[4 + 2 * k] = (uint8_t)v[k]; rec[5 + 2 * k] = (uint8_t)(v[k] >> 8); }
+                        rec[14] = (uint8_t)P816_P(R); rec[15] = (uint8_t)(P816_P(R) >> 8); rec[16] = (uint8_t)P816_DBR(R);
+                        fwrite(rec, 1, 20, trf);
+                      } else
+#endif
+                      {
                         uint8_t rec[8] = { (uint8_t)pc, (uint8_t)(pc >> 8), CPU_A(R), CPU_X(R), CPU_Y(R), CPU_S(R), CPU_P(R), top->dbg_rom_bank };
                         fwrite(rec, 1, 8, trf);
+                      }
                     }
                     b.instr++;
                     if (pc == 0x080D) evt("prg_start");
@@ -326,6 +445,19 @@ int main(int argc, char **argv) {
                     if (ppm_frames.count(b.frame) || (ppm_every && b.frame % ppm_every == 0)) {
                         char fn[512]; snprintf(fn, sizeof fn, "%s/f%06ld.ppm", out.c_str(), b.frame);
                         FILE *f = fopen(fn, "wb"); fprintf(f, "P6\n640 480\n255\n"); fwrite(fb, 1, sizeof fb, f); fclose(f);
+                    }
+                    if (wait_frames > 0 && --wait_frames == 0) action_busy = false;
+                    if (sel_at >= 0 && b.frame >= sel_at) {
+#ifdef X16_CPU816
+                        top->cpu_sel816 = sel_val ? 1 : 0;
+#endif
+                        evt("select set to %d at PC %04x rom bank %d (running CPU %s)", sel_val, (unsigned)top->dbg_addr, (int)top->dbg_rom_bank,
+#ifdef HAVE_P816
+                            SEL816(R) ? "65C816" : "65C02"
+#else
+                            "65C02"
+#endif
+                        ); sel_at = -1;
                     }
                     if (script && (b.phase < 9 || b.phase == 20)) {
                         auto s = screen_text();
@@ -368,6 +500,19 @@ int main(int argc, char **argv) {
                                             keyq.push_back((uint8_t)strtol(c.c_str() + 5, 0, 0));
                                         } else if (c.rfind("@RESET ", 0) == 0) {
                                             reset_hold = atol(c.c_str() + 7); action_busy = true;
+                                        } else if (c.rfind("@SPEED ", 0) == 0) {   // "@SPEED n": turbo speed (0 = 8 MHz)
+#ifdef X16_TURBO
+                                            top->speed = atoi(c.c_str() + 7) & 3; evt("speed %d", (int)top->speed);
+#endif
+                                        } else if (c.rfind("@WAIT ", 0) == 0) {   // "@WAIT n": n frames
+                                            wait_frames = atol(c.c_str() + 6); action_busy = true;
+                                        } else if (c.rfind("@SELD ", 0) == 0) {   // "@SELD n v": select = v after n frames (does not wait)
+                                            char *e; long nf = strtol(c.c_str() + 6, &e, 0);
+                                            sel_at = b.frame + nf; sel_val = (int)strtol(e, 0, 0);
+                                        } else if (c.rfind("@SEL ", 0) == 0) {
+#ifdef X16_CPU816
+                                            top->cpu_sel816 = atoi(c.c_str() + 5) ? 1 : 0;
+#endif
                                         } else type_text((c + "\r").c_str());
                                     }
                                     else { b.phase = 9; evt("CMDS_end"); }
@@ -401,7 +546,12 @@ int main(int argc, char **argv) {
             }
             b.t25 += h25;
         }
-        tnow = std::min(b.t16, b.t25) * 0.125e-9;
+step_done:
+#ifdef X16_TURBO
+        tnow = std::min(std::min(b.t16, b.t25), b.tF) * TU;
+#else
+        tnow = std::min(b.t16, b.t25) * TU;
+#endif
     }
     {   auto s = screen_text(); FILE *f = fopen((out + "/screen_end.txt").c_str(), "w");
         for (auto &l : s) fprintf(f, "%s\n", l.c_str()); fclose(f);

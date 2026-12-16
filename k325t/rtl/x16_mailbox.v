@@ -28,6 +28,9 @@
 //   09 HALT       one byte: bit 0 = cpu_halt level (the CPU stops at its next opcode fetch)
 //   0A PEEK       addr[15:8] addr[7:0] -> peek_req pulse with peek_addr: x16_board copies 64 bytes of
 //                 its low-RAM shadow from there into STATUS 156..219 (interface version 5)
+//   0B CONFIG     one byte (only in builds with X16_CPU816 or X16_TURBO, define X16_CONFIG): cfg_we pulse with
+//                 cfg_byte; x16_board takes b1:0 = CPU speed, b4 = CPU select (see x16_board.v); other builds
+//                 count it as unknown
 //   other         ignored (counted)
 module x16_mailbox (
     // bridge side
@@ -66,6 +69,10 @@ module x16_mailbox (
     output reg         cpu_halt = 1'b0,
     output reg         peek_req = 1'b0,
     output reg  [15:0] peek_addr = 16'd0,
+`ifdef X16_CONFIG
+    output reg         cfg_we = 1'b0,
+    output reg   [7:0] cfg_byte = 8'd0,
+`endif
     output reg   [7:0] frames = 8'd0,             // frames parsed (wraps)
     output reg   [7:0] dropped = 8'd0);           // ROM bytes outside reset, unknown sub-commands (wraps)
 
@@ -110,6 +117,9 @@ module x16_mailbox (
         full_s1 <= full_tgl; full_s2 <= full_s1;
         rom_we <= 1'b0; kbd_valid <= 1'b0; mse_valid <= 1'b0; rtc_set <= 1'b0; nv_we <= 1'b0; nv_clear <= 1'b0;
         ram_we <= 1'b0; peek_req <= 1'b0;
+`ifdef X16_CONFIG
+        cfg_we <= 1'b0;
+`endif
         if (rom_bytes >= 20'd262144) rom_valid <= 1'b1;
         if (!busy) begin
             q_ok <= 1'b0;
@@ -128,7 +138,11 @@ module x16_mailbox (
                     hdr <= (q == 8'h01 || q == 8'h08) ? 4'd3 : 4'd0;
                     rom_first <= 1'b1; nv_addr_set <= 1'b0;
                     if (q == 8'h07) nv_clear <= 1'b1;
+`ifdef X16_CONFIG
+                    if (q == 8'h00 || q > 8'h0B) dropped <= dropped + 8'd1;
+`else
                     if (q == 8'h00 || q > 8'h0A) dropped <= dropped + 8'd1;
+`endif
                 end else case (sub)
                     8'h01: if (hdr != 4'd0) begin
                                rom_addr <= {rom_addr[10:0], q}; hdr <= hdr - 4'd1;
@@ -167,6 +181,9 @@ module x16_mailbox (
                                if (ram_we) ram_waddr <= ram_waddr + 21'd1;
                            end
                     8'h09: cpu_halt <= q[0];
+`ifdef X16_CONFIG
+                    8'h0B: begin cfg_we <= 1'b1; cfg_byte <= q; end
+`endif
                     8'h0A: begin                                 // PEEK: address high, low
                                hdr <= hdr + 4'd1;
                                if (hdr == 4'd0) peek_addr[15:8] <= q;

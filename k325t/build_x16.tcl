@@ -24,8 +24,25 @@ read_xdc $root/k325t/xdc/k325t_x16_radxacm3.xdc
 set lfb [expr {[info exists ::env(X16_LINUX_FB)] && $::env(X16_LINUX_FB) eq "1"}]
 if {$lfb} { read_xdc $root/k325t/xdc/k325t_x16_radxacm3_linuxfb.xdc }
 
+# X16_CPU816=1: both CPUs (65C02 and 65C816, cpu/p65c816) with the module-set select; X16_TURBO=1: the switchable
+# CPU speed.  Either adds the CONFIG mailbox command (X16_CONFIG).  Without them: the default design, unchanged.
+set c816 [expr {[info exists ::env(X16_CPU816)] && $::env(X16_CPU816) eq "1"}]
+set turbo [expr {[info exists ::env(X16_TURBO)] && $::env(X16_TURBO) eq "1"}]
+set odefs {}
+if {$c816} {
+    read_vhdl [list $root/cpu/p65c816/P65816_pkg.vhd $root/cpu/p65c816/AddrGen.vhd $root/cpu/p65c816/BCDAdder.vhd \
+        $root/cpu/p65c816/AddSubBCD.vhd $root/cpu/p65c816/ALU.vhd $root/cpu/p65c816/MCode.vhd $root/cpu/p65c816/P65C816.vhd]
+    lappend odefs -verilog_define X16_CPU816=1
+}
+if {$turbo} {
+    lappend odefs -verilog_define X16_TURBO=1
+    read_verilog $root/sys/x16_turbo_core.v
+    read_xdc $root/k325t/xdc/k325t_x16_radxacm3_turbo.xdc
+}
+if {$c816 || $turbo} { lappend odefs -verilog_define X16_CONFIG=1 }
+
 synth_design -top k325t_x16_top -part $part -include_dirs [list $root/cpu/kdyke65c02 $root/vera/rtl] \
-    -verilog_define CMOS=1 {*}[expr {$lfb ? {-verilog_define X16_LINUX_FB=1} : {}}] {*}[expr {[info exists ::env(X16_SYS_PADS_NV)] ? {-verilog_define X16_SYS_PADS_NV=1} : {}}]
+    -verilog_define CMOS=1 {*}[expr {$lfb ? {-verilog_define X16_LINUX_FB=1} : {}}] {*}[expr {[info exists ::env(X16_SYS_PADS_NV)] ? {-verilog_define X16_SYS_PADS_NV=1} : {}}] {*}$odefs
 report_utilization -file ${out}_util_synth.rpt
 # X16_IMPL=explore: Explore directives (more margin on the bridge clock, longer run)
 set expl [expr {[info exists ::env(X16_IMPL)] && $::env(X16_IMPL) eq "explore"}]
