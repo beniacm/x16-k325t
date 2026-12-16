@@ -204,9 +204,16 @@ monitor.
 Two build options (environment of `k325t/build.sh`, independent of each other); without them the build is the
 t4b design (configuration data md5 d5f293f8... reproduced from this tree with t4b's command).
 - `X16_CPU816=1`: the 65C02 and the 65C816 in one bitstream, the CPU chosen by the module (doc/cpu816.md).
-- `X16_TURBO=1`: the switchable CPU speed, 8 / 16 / 24 MHz (`sys/x16_turbo_core.v`, constraints
-  `k325t_x16_radxacm3_turbo.xdc`).  clk16 and clkf = 48 MHz come from a third MMCM (VCO 1200 MHz: /75, /25),
-  so every third clkf edge is a clk16 edge.  The CPU, the memories and the bank registers run on clkf; VIAs,
+- `X16_TURBO=1`: the switchable CPU speed (`sys/x16_turbo_core.v`, constraints `k325t_x16_radxacm3_turbo.xdc`).
+  clk16 and the fast clock clkf come from a third MMCM, so every K-th clkf edge is a clk16 edge:
+  `X16_TURBO_K` = 3 (default): clkf 48 MHz (VCO 1200: /75, /25), steps 8 / 16 / 24 MHz;
+  4: 64 MHz (VCO 640: /40, /10), steps 8 / 16 / 24 / 32 MHz;  5: 80 MHz (VCO 800: /50, /10), steps up to 40 MHz.
+  A memory cycle takes 2 clkf periods at the top step; 24 and 32 MHz on a clock that is not a multiple use the
+  patterns 3,3,2 / 3,3,4 / 3,2 (exact on average).  No faster clock is possible: 96 / 112 MHz cannot be made
+  phase-aligned with 16 MHz from the 50 MHz oscillator.
+  VERA, the YM2151, the VIA timers, the SMC / RTC and the card path run at the real machine's speed at every CPU
+  speed: VERA stays at 25 MHz and gets exactly one 8 MHz bus cycle per access, so turbo software is not developed
+  against a faster video chip.  The CPU, the memories and the bank registers run on clkf; VIAs,
   VERA's port, the YM, SMC / RTC and the slow-I/O stretch stay on clk16 and see an "8 MHz bus": at 16 / 24 MHz
   every I/O cycle ($9F00-$9FFF) waits for the next 8 MHz cycle start and takes that cycle (YM: the stretched
   four), so device timing, exactly-once access and VERA's strobe width are those of the 8 MHz machine; memory
@@ -224,6 +231,13 @@ Builds (Vivado 2025.2.1, 4 threads, `X16_IMPL=explore X16_PLACE=ExtraTimingOpt`,
 | default (t4b) | +0.315 / +39.241 / - / +5.527 / +26.939 / +1.713 | +0.038 | 8,494 | 8,347 | 404 | d5f293f8... |
 | `X16_CPU816=1` | +0.279 / +10.262 (65C816 on the falling edge: 31.25 ns paths) / - / +5.530 / +27.049 / +1.798 | +0.036 | 10,036 | 8,666 | 404 | 2907d258... |
 | `X16_CPU816=1 X16_TURBO=1` | +0.191 / +48.187 / +1.410 / +3.326 / +24.848 / +1.422 | +0.042 | 10,146 | 8,715 | 404 | 1771508e... |
+| `X16_CPU816=1 X16_TURBO=1 X16_TURBO_K=4` ("turbo64", both CPUs to 32 MHz) | +0.277 / +44.341 / +0.080 / +2.747 / +21.686 / +1.548 | +0.034 | 10,461 | 8,720 | 404 | 2fb66f46... |
+| `X16_TURBO=1 X16_TURBO_K=5` ("turbo80", 65C02 only, to 40 MHz) | +0.111 / +47.587 / +0.009 / +2.606 / +21.322 / +1.650 | +0.042 | 8,821 | 8,459 | 404 | 5c55d256... |
+
+turbo80: 1 of 5 placements met (Explore + ExtraTimingOpt; the others: clkf -0.005 to -0.442 ns); route_design
+reports "did not meet timing" before the post-route phys_opt closes it.  Both CPUs at 80 MHz: no placement of 5 met
+the clkf -> clk16 crossings (-0.033 to -0.842 ns; clkf -0.65 to -1.34 ns), so the 65C816 tops out at 32 MHz
+(turbo64).  No step of any build fails static timing; STATUS 141 b3 (overclock) stays 0.
 
 Timing trial of the default design (default flow, clk16 raised through `X16_TRIAL_CLK0_DIV`, no bitstream):
 clk16 WNS +10.635 ns at 32 MHz, +2.944 at 48 MHz, +0.831 at 64 MHz, -0.387 at 80 MHz (25 endpoints).  The limiting
