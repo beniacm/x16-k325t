@@ -13,13 +13,14 @@ Not affiliated with the makers of the original machine; no logo of theirs is use
 
 | part | version |
 |---|---|
-| this repository | tag `rig-2026-12-09` |
-| harness, `rockchip/` daemons | https://github.com/beniacm/mega65-k325t-cm4 tag `rig-2026-12-09` |
-| MEGA65 core (flash slot 0) | https://github.com/beniacm/mega65-core-k325t-cm4 built at e885bf3f3 (54 MHz clock switch, no module picture); tag `rig-2026-12-09` (documentation on top) |
+| this repository | tag `rig-2026-12-16` |
+| harness, `rockchip/` daemons | https://github.com/beniacm/mega65-k325t-cm4 tag `rig-2026-12-12b` (the daemons need no change for the CPU / speed options) |
+| MEGA65 core (flash slot 0) | https://github.com/beniacm/mega65-core-k325t-cm4 tag `rig-2026-12-12a` (40.5 / 81 MHz clock switch, no module picture) |
 | ROM | release R49 of https://github.com/X16Community/x16-rom, `rom.bin` (256 KB), not included |
-| bitstream | built from this repository as in `doc/x16_board.md` ("Build"): configuration data md5 d5f293f85196e603fff9ada848a8cd85 (not included) |
+| bitstream (flash slot 1 on two boards since 2026-12-16) | built from this repository with `X16_CPU816=1 X16_TURBO=1 X16_TURBO_K=4` as in `doc/x16_board.md` ("Build"): 65C02 and 65C816 in one bitstream, CPU speed 8 / 16 / 24 / 32 MHz, all timing met; configuration data md5 2fb66f46745fe7ec916b6e05d452aa6f (not included). It starts as the plain machine: 65C02 at 8 MHz. CPU and speed are set from the module with `k325t/tools/x16cfg.py` (doc/cpu816.md) |
+| bitstream without options | the same source built without options is the earlier build "t4b": configuration data md5 d5f293f85196e603fff9ada848a8cd85 |
 | bridge interface version | 6 (STATUS 65); capabilities byte STATUS 51 = 0x80 (no module picture) |
-| daemon files (md5 prefixes, harness tag) | m65d.py 61f5b13f, m65io.c 3d567120, m65input.py 7f0e8399, m65kbdmap.py 9081578f, m65x16.py 9b59f857, m65x16card.py decb1927, x16/x16part.py a354bfd8 |
+| daemon files (md5 prefixes, harness tag) | m65d.py 556aa3e7, m65io.c 7796b9d8, m65input.py 5639f084, m65kbdmap.py 9081578f, m65x16.py 9b59f857, m65x16card.py decb1927, x16/x16part.py a354bfd8 |
 
 ## Measured on the board (one K325T + Radxa CM3, December 2026)
 

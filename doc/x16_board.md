@@ -221,7 +221,7 @@ t4b design (configuration data md5 d5f293f8... reproduced from this tree with t4
   A machine reset sets speed 0.  Software that times itself by instruction counts runs faster (the ROM's YM
   writes keep >= 1.5 us between address and data at 24 MHz; a NOP-counted delay elsewhere may not).
 - Either option adds the CONFIG mailbox command `0B` and STATUS 140 / 141 (doc/bridge-x16.md); module-side
-  test tool: `x16cfg.py` in the work folder (not in git; the daemons are not changed).
+  tool: `k325t/tools/x16cfg.py` (copy it to the module; the daemons are not changed).
 
 Builds (Vivado 2025.2.1, 4 threads, `X16_IMPL=explore X16_PLACE=ExtraTimingOpt`, as t4b; all timing met,
 0 critical warnings, DRC warnings as the default build):
