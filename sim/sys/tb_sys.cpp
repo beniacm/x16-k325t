@@ -180,7 +180,7 @@ int main(int argc, char **argv) {
 #ifdef X16_TURBO
     const long h16 = 250 * X16_TURBO_K, h25 = 160 * X16_TURBO_K, hF = 250;   // 0.125 / K ns units
     const double TU = 0.125e-9 / X16_TURBO_K;
-    top->speed = opt_i("SYS_SPEED", 0) & 3;
+    top->speed = opt_i("SYS_SPEED", 0) & 7;
 #else
     const long h16 = (long)(250.0 / cpu_scale + 0.5), h25 = 160;     // 0.125 ns units
     const double TU = 0.125e-9;
@@ -505,7 +505,7 @@ int main(int argc, char **argv) {
                                             reset_hold = atol(c.c_str() + 7); action_busy = true;
                                         } else if (c.rfind("@SPEED ", 0) == 0) {   // "@SPEED n": turbo speed (0 = 8 MHz)
 #ifdef X16_TURBO
-                                            top->speed = atoi(c.c_str() + 7) & 3; evt("speed %d", (int)top->speed);
+                                            top->speed = atoi(c.c_str() + 7) & 7; evt("speed %d", (int)top->speed);
 #endif
                                         } else if (c.rfind("@WAIT ", 0) == 0) {   // "@WAIT n": n frames
                                             wait_frames = atol(c.c_str() + 6); action_busy = true;
