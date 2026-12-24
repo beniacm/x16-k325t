@@ -71,6 +71,11 @@ set_false_path -from [get_ports {bt_d[*]}]
 ##  - YM2151 samples clk16 -> clk25: toggle + held pair (x16_audio_mix), VERA IRQ clk25 -> clk16: 2 FF
 set_max_delay -datapath_only -from [get_clocks clk16] -to [get_clocks clk25] 20.000
 set_max_delay -datapath_only -from [get_clocks clk25] -to [get_clocks clk16] 20.000
+## Consecutive accesses (65C816 16-bit load / store, 125 ns apart): VERA copies the address <= 120 ns + this delay after
+## the strobe's clk16 edge and the next access changes it 125 ns after that edge, so the strobe path must stay below 5 ns
+## (doc/vera_port.md, "Back-to-back accesses").
+set_max_delay -datapath_only -from [get_cells board/sys/vera/port/bus_read_reg] -to [get_cells {board/sys/vera/vera/bus_read_r_reg[0]}] 4.000
+set_max_delay -datapath_only -from [get_cells board/sys/vera/port/bus_write_reg] -to [get_cells {board/sys/vera/vera/bus_write_r_reg[0]}] 4.000
 ## SD emulator (clk100) <-> VERA's SPI (clk25): related clocks (100 = 4 x 25, same MMCM), timed normally.
 ## Bridge ctrl (cpuclk = clk100 side of the bridge) -> clk16: static levels, 2-FF per bit
 set_max_delay -datapath_only -from [get_clocks clk100] -to [get_clocks clk16] 20.000

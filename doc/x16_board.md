@@ -115,7 +115,7 @@ the SD emulator's sectors from the card image, and types through KEYS frames.  I
 `X16B_SD_FILE` names a file in the card's root (default `HELLO.PRG`, which `make_card.sh` writes).
 The ROM is not included.
 
-Other benches: `sim/sys/` (the machine alone with an SD card model), `sim/cpu/` (65C02 qualification),
+Other benches: `sim/b2b/` (consecutive VERA accesses on both CPUs at every speed), `sim/sys/` (the machine alone with an SD card model), `sim/cpu/` (65C02 qualification),
 `sim/vdiff/` (VERA port against the unmodified upstream RTL), `sim/limiter/` (the output limiter
 against the emulator's algorithm), `sim/sys/build_mix.sh` (the audio mix and the YM rate conversion;
 `YM_FIR=0` is the failing control), `sim/audio48/` (the 48 kHz conversion; `FIR=0` fails),
@@ -232,6 +232,7 @@ Builds (Vivado 2025.2.1, 4 threads, `X16_IMPL=explore X16_PLACE=ExtraTimingOpt`,
 | `X16_CPU816=1` | +0.279 / +10.262 (65C816 on the falling edge: 31.25 ns paths) / - / +5.530 / +27.049 / +1.798 | +0.036 | 10,036 | 8,666 | 404 | 2907d258... |
 | `X16_CPU816=1 X16_TURBO=1` | +0.191 / +48.187 / +1.410 / +3.326 / +24.848 / +1.422 | +0.042 | 10,146 | 8,715 | 404 | 1771508e... |
 | `X16_CPU816=1 X16_TURBO=1 X16_TURBO_K=4` ("turbo64", both CPUs to 32 MHz) | +0.277 / +44.341 / +0.080 / +2.747 / +21.686 / +1.548 | +0.034 | 10,461 | 8,720 | 404 | 2fb66f46... |
+| the same options with the VERA back-to-back fix (doc/vera_port.md; not in tag `rig-2026-12-16`) | +0.295 / +45.831 / +0.483 (clkf to clk16 +0.020) / +3.261 / +22.912 / +1.718 | +0.039 | 10,373 | 8,730 | 404 | c44b3761... |
 | `X16_TURBO=1 X16_TURBO_K=5` ("turbo80", 65C02 only, to 40 MHz) | +0.111 / +47.587 / +0.009 / +2.606 / +21.322 / +1.650 | +0.042 | 8,821 | 8,459 | 404 | 5c55d256... |
 
 turbo80: 1 of 5 placements met (Explore + ExtraTimingOpt; the others: clkf -0.005 to -0.442 ns); route_design

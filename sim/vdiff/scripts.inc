@@ -462,5 +462,39 @@ static std::vector<Script> make_scripts() {
         v.push_back(s);
     }
 
+    // ------------------------------------------------------------------ 65C816 16-bit accesses: two registers in
+    // consecutive CPU cycles (needs the reference at upstream ceb7c08 = PR #41; v48.0.1 has the defect)
+    {
+        Script s; s.name = "b2b816"; s.rng = 816;
+        auto W16 = [&](uint8_t a, uint16_t v) { s.W(a, v & 0xff, 0); s.W(a + 1, v >> 8, 1 + s.rnd() % 4); };
+        auto R16 = [&](uint8_t a) { s.R(a, 0); s.R(a + 1, 1 + s.rnd() % 4); };
+        auto w = [&]() { return (uint16_t)(s.rnd() & 0xffff); };
+        fill_vram_random(s, 0x10000, 0x10400);
+        s.ctrl(0, 0);
+        for (int k = 0; k < 64; k++) {
+            s.W(ADDR_H, 0x11); W16(ADDR_L, w()); s.R(ADDR_L); s.R(ADDR_M); s.R(ADDR_H); R16(ADDR_L);     // address pair
+            s.R(ADDR_L, 0); s.R(ADDR_M, 1); s.W(ADDR_M, s.rb(), 0); s.W(ADDR_L, s.rb(), 2); R16(ADDR_L); // INC: high first
+        }
+        s.addr(0, 0x10000, 1); s.addr(1, 0x10100, 1);
+        for (int i = 0; i < 200; i++) W16(DATA0, w());                                  // DATA0 + DATA1
+        s.addr(0, 0x10000, 1); s.addr(1, 0x10100, 1);
+        for (int i = 0; i < 200; i++) R16(DATA0);
+        s.addr(0, 0x10000, 1); s.addr(1, 0x10100, 1);
+        for (int i = 0; i < 400; i++) { s.R(DATA0); s.R(DATA1); }
+        for (int i = 0; i < 32; i++) {
+            s.addr(0, 0x10200 + i, 1); W16(DATA1, w() & 0x017f); s.ctrl(0, 0);           // DATA1 + CTRL
+            W16(ADDR_H, w()); R16(ADDR_H); s.R(ADDR_L); s.R(ADDR_M);                     // ADDR_H + DATA0
+            W16(L0HS_L, w()); s.R(L0HS_L); s.R(L0HS_H); W16(L1VS_L, w()); R16(L1VS_L);   // scroll pairs
+        }
+        for (int i = 0; i < 1500; i++) {                                                 // any pair (CTRL bit 7 never set)
+            uint8_t r = s.rnd() % 31; uint16_t v = w();
+            if (r == CTRL - 1 || r == CTRL) v &= 0x7f7f;
+            if (s.rnd() & 1) W16(r, v); else R16(r);
+        }
+        s.ctrl(2, 0); s.W(DC9, 0); s.ctrl(0, 0);
+        s.end_cycle = 0;
+        v.push_back(s);
+    }
+
     return v;
 }

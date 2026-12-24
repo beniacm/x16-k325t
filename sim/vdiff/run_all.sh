@@ -3,8 +3,9 @@
 #
 # Needs: verilator (5.x), g++, python3, an installed yosys share directory (iCE40 simulation
 # models), and an unmodified checkout of the upstream VERA:
-#   git clone --depth 1 --branch v48.0.1 https://github.com/X16Community/vera-module.git <dir>
-#   (commit 6e8bea68a5a04687149e27b1b7b3726fb01405f4)
+#   git clone https://github.com/X16Community/vera-module.git <dir>
+#   git -C <dir> fetch origin pull/41/head && git -C <dir> checkout ceb7c081e322a2b4af0bb428ac2ce0a9662d26cd
+#   (v48.0.1 + the fix for back-to-back accesses, doc/vera_port.md)
 #   VERA_UPSTREAM=<dir>/fpga/source YOSYS_SHARE=<yosys>/share/yosys sim/vdiff/run_all.sh
 #
 # Steps (one process at a time, niced):

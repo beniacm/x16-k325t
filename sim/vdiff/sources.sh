@@ -1,7 +1,8 @@
 # Source lists for the differential test (sourced by build.sh).
-# VERA_UPSTREAM: fpga/source of an unmodified checkout of X16Community/vera-module at v48.0.1.
+# VERA_UPSTREAM: fpga/source of an unmodified checkout of X16Community/vera-module at ceb7c08 (v48.0.1 + PR #41;
+#   at v48.0.1 the scripts with back-to-back accesses differ, doc/vera_port.md).
 # YOSYS_SHARE:   share/yosys of an installed yosys (for the iCE40 primitive simulation models).
-: "${VERA_UPSTREAM:?set VERA_UPSTREAM to fpga/source of a checkout of https://github.com/X16Community/vera-module at v48.0.1}"
+: "${VERA_UPSTREAM:?set VERA_UPSTREAM to fpga/source of a checkout of https://github.com/X16Community/vera-module at ceb7c08 (pull request 41)}"
 : "${YOSYS_SHARE:=/opt/oss-cad-suite/share/yosys}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"

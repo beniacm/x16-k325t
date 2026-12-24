@@ -1,8 +1,8 @@
 # VERA v48.0.1 on Xilinx 7-series: port and differential proof
 
-Upstream: X16Community/vera-module v48.0.1, commit `6e8bea68a5a0` (MIT, Frank van den Hoef);
-see `vera/UPSTREAM.md`.  Every port change is listed below; `sim/vdiff` compares the port with the
-unmodified upstream RTL.
+Upstream: X16Community/vera-module v48.0.1, commit `6e8bea68a5a0` (MIT, Frank van den Hoef), plus pull request #41
+(commit `ceb7c08`, its direct child); see `vera/UPSTREAM.md`.  Every port change is listed below; `sim/vdiff` compares the
+port with the unmodified upstream RTL.  Figures below are from the comparison with v48.0.1 unless a row says otherwise.
 
 ## What changed (and why)
 
@@ -13,7 +13,7 @@ unmodified upstream RTL.
 | `video/video_modulator_mult_u8xu8_pair.v` | `pmi_dsp` in 8x8 mode (composite encoder only) | two unsigned 8x8 multiplies |
 | `palette_ram.v` (new) | Lattice Radiant IP (256 x 16 EBR, byte enables, noreg, init `INIT_VALUE_00..0F`) | generic dual-port RAM, byte enables, 1-clock read, power-up contents = `palette_ram.mem` (checked equal to the IP's INIT_VALUE strings, all 256 entries) |
 | `sprite_ram.v` (new) | Lattice Radiant IP (256 x 32 EBR, byte enables, noreg, all zero) | generic dual-port RAM, byte enables, 1-clock read, zero |
-| `top.v` | module `top`; `inout extbus_d`; registers clocked by the bus strobes; iCE40 `WARMBOOT` on CTRL bit 7 | module `vera_top`; CPU bus from `vera_cpu_port` (strobe levels + held address/data, see "Bus capture"); CTRL bit 7 restarts VERA's power-on reset (parameter `RECONFIG_RESET`, default 1) and is reported on `fpga_reconfigure`; extra outputs `hdmi_*` (VGA timing generator with active-high syncs and DE) and `audio_sample_*` (the DAC samples); `ext_reset`: the machine reset restarts a second power-on counter for everything except the VGA / composite timing generators (see "Machine reset") |
+| `top.v` | module `top`; `inout extbus_d`; registers clocked by the bus strobes; iCE40 `WARMBOOT` on CTRL bit 7 | module `vera_top`; CPU bus from `vera_cpu_port` (strobe levels + held address/data, see "Bus capture"); CTRL bit 7 restarts VERA's power-on reset (parameter `RECONFIG_RESET`, default 1) and is reported on `fpga_reconfigure`; the access address is copied when the access starts (upstream PR #41, see "Back-to-back accesses"); extra outputs `hdmi_*` (VGA timing generator with active-high syncs and DE) and `audio_sample_*` (the DAC samples); `ext_reset`: the machine reset restarts a second power-on counter for everything except the VGA / composite timing generators (see "Machine reset") |
 | `audio/psg.v` | - | the 16 voices' attributes are cleared on every reset |
 | `vera_cpu_port.v` (new) | - | the CPU-side capture registers (see "Bus capture") |
 | `video/video_vga.v`, `audio/audio.v` | - | `vga_de` output; latched DAC samples + strobe (for HDMI) |
@@ -37,17 +37,39 @@ reference's strobe edges (+124 / +249 x 0.5 ns into the cycle, against +125 / +2
 per-clock comparison still passes at both CPU phases (`sim/vdiff/port_wrap.v`), so the CPU-visible
 behaviour (read data per cycle, IRQ, video, audio, SPI) is unchanged.
 
-### Finding: back-to-back writes at 8 MHz
-With the local reconfiguration reset enabled (`RECONFIG_RESET=1`), scripts fx_line and fuzz1-4
-mismatch, all at the same pattern: a write followed in the very next CPU cycle by a write to CTRL
-(e.g. `W $1A,$A8` then `W CTRL,$01`).  VERA acts on a write 2-3 clk25 after its strobe falls; by
-then the next write's strobe has already replaced the captured write address, so the first byte
-lands in CTRL - and `$A8` has bit 7 set.  Upstream behaves the same (the reference simulation shows
-the misdirected write too; there WARMBOOT has no effect).  A 65C02 never issues two consecutive
-write cycles to VERA (its read-modify-write cycles are read, read, write), so this matters only for
-a 65C816 16-bit store; upstream's note "16-bit writes from 65C816 correctly handled at 8 MHz"
-depends on the real strobe timing, which is not known.  The differential test therefore builds
-the port with `RECONFIG_RESET=0` (`build.sh`; `RECONFIG_RESET=1` for the informative run).
+### Back-to-back accesses (upstream PR #41)
+Up to tag `rig-2026-12-16` (upstream v48.0.1) VERA acts on an access 2-3 clk25 after its strobe falls, with the
+address register of the last strobe of that kind.  When the next CPU cycle is another read (or another write), that
+register already holds the next address: both halves of a 65C816 16-bit load or store act on the second register.
+`STA $9F20` with a 16-bit accumulator leaves ADDR_L alone and ends with the high byte in ADDR_M, `STA $9F23` writes both bytes to
+DATA1, `LDA $9F23` steps DATA1 twice, and a store to $9F24 / $9F25 puts the first byte into CTRL (bit 7: VERA
+resets).  The byte a load returns is right.  A 65C02 never makes two consecutive reads, or two consecutive writes, of
+different VERA registers, so its programs do not see this.  It was first seen here in the differential test
+with `RECONFIG_RESET=1` (scripts fx_line, fuzz1-4).
+
+Fix: upstream issue #37, pull request #41 (https://github.com/X16Community/vera-module/pull/41, commit ceb7c08 by Yazwh0),
+taken into `vera/rtl/top.v`: VERA copies the address when it sees the access start (`rdaddr_seen_r`,
+`wraddr_seen_r`) and handles the access with the copy.
+
+Margin: the copy is taken 80-120 ns, plus the delay of the strobe's path to the synchroniser, after the strobe rises;
+the next access changes the address 125 ns after it.  At every CPU speed (8-32 MHz) VERA gets 8 MHz bus cycles, so 125 ns is
+the shortest distance.  The strobe path therefore has to stay below 5 ns; `k325t_x16_radxacm3.xdc` limits it to 4 ns
+(routed: 1.45 ns at most).
+
+| test | with the fix | without (control) |
+|---|---|---|
+| `sim/vdiff` against upstream ceb7c08, 21 scripts, phases 3 and 7, random X (2 seeds) | PASS | script `b2b816` fails (20,817 mismatching clocks) |
+| the same, `RECONFIG_RESET=1`: fx_line, fuzz1-4 | PASS | all five fail |
+| `b2b816` at 79 CPU / clk25 phases, 0.5 ns apart | PASS | - |
+| `sim/b2b` (the machine, `b2btest.s`), 65C816, 8 / 16 / 24 / 32 MHz | 0 errors in all 11 tests, 16 passes each | every 16-bit test (3-10) counts errors, tests 0-2 none |
+| the same, 65C02 (8-bit tests only) | 0 errors | the same |
+
+Against v48.0.1 as the reference, the port now differs in vram_incr, fx_cache, fx_line, fx_affine, fuzz1-4 and b2b816: the
+scripts whose consecutive cycles hit different registers and show the difference.
+
+`sim/b2b/b2btest.s` is also the board test: `x16prg` it, read the result block with `x16peek 0400 64` (the format is in the
+source).  The bitstream in flash slot 1 (tag `rig-2026-12-16`) does not contain the fix, and the fix has not run on the
+board yet.
 
 ### Simulation race R1 (upstream `composer.v` line 136)
 `display_active` is assigned with `=` inside a clocked block and read by the combinational
@@ -103,6 +125,7 @@ Scripts are fixed bus-cycle sequences (no feedback from the models).
 | fx_line | line helper, 4-bit, transparency, X/Y increments incl. x32, overflow reset | 32,865 | 810 reads |
 | fx_poly | polygon filler, 2-bit polygon pixels and poke, 4-bit, cache writes, fill length reads (DCSEL 5) | 61,884 | 1,440 reads |
 | fx_affine | affine helper, map sizes 2/8/32/128, clip, tile/map bases, cache fill/write, positions inside and outside the map | 256,456 | 254 distinct reads |
+| b2b816 | 65C816 16-bit loads / stores / INC: address, data, DATA1 + CTRL, ADDR_H + DATA0, scroll pairs, 1,500 random pairs (needs the reference at ceb7c08) | 56,962 | 3,524 reads, 256 distinct |
 | fuzz1-4 | random register traffic over every address and DCSEL (CTRL bit 7 excluded), all IRQs enabled, random VRAM/palette/sprites | 4 x ~879,600 | 15-22 IRQs, SPI and audio activity |
 
 Total per run: 35,885,301 compared clocks (85.4 frames of 420,000 clocks), 20 scripts.
@@ -136,8 +159,7 @@ phase 7 and both X seeds PASS, the four controls are detected.
   after configuration is unknown (the KERNAL clears what it uses).
 - The real SPRAM's output in a write cycle (see above), the real EBR read-during-write of the
   same address, and Radiant's `pmi_dsp` defaults: modelled by yosys' models / assumptions.
-- Bus timing other than the modelled 8 MHz strobe shape (two phases tried); no 65C816
-  16-bit-access sequences, no 4 / 2 MHz.
+- Bus timing other than the modelled 8 MHz strobe shape; no 4 / 2 MHz.
 - The composite encoder's luma clamps and the no-burst active case (lines above).
 - Toggle and branch coverage were not measured (line coverage only).
 
