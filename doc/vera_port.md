@@ -68,8 +68,19 @@ Against v48.0.1 as the reference, the port now differs in vram_incr, fx_cache, f
 scripts whose consecutive cycles hit different registers and show the difference.
 
 `sim/b2b/b2btest.s` is also the board test: `x16prg` it, read the result block with `x16peek 0400 64` (the format is in the
-source).  The bitstream in flash slot 1 (tag `rig-2026-12-16`) does not contain the fix, and the fix has not run on the
-board yet.
+source).  Run on 2026-12-24 on one K325T + Radxa CM3, both bitstreams with the options `X16_CPU816=1 X16_TURBO=1
+X16_TURBO_K=4`, at 8 / 16 / 24 / 32 MHz:
+
+| board test | with the fix (loaded over JTAG) | tag `rig-2026-12-16` from flash slot 1 (control) |
+|---|---|---|
+| 65C816 | 1024 passes at each speed: 0 errors in all 11 tests | 16 passes at each speed: tests 3-10 count 16, 1072, 2048, 16, 16, 16, 48, 16 errors (as in simulation), tests 0-2 none |
+| 65C816, 65,535 passes at 8 and at 32 MHz | 0 errors (201 s and 61 s) | - |
+| 65C02, 1024 passes at each speed (tests 0-2) | 0 errors | 0 errors |
+
+Also with the fix: boot, `n816test.s`, the ROM's CPU report on both CPUs, DOS"$", a LOAD of 12,490 bytes compared with the
+file, a reset back to 8 MHz; the first 150 s of the Second Reality port load the same data at the same 10 s marks as the
+control.  These results were read from RAM: picture and sound have not been checked with the fix.  The bitstream in flash
+slot 1 (tag `rig-2026-12-16`) does not contain it.
 
 ### Simulation race R1 (upstream `composer.v` line 136)
 `display_active` is assigned with `=` inside a clocked block and read by the combinational
