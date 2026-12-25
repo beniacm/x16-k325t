@@ -232,11 +232,12 @@ Builds (Vivado 2025.2.1, 4 threads, `X16_IMPL=explore X16_PLACE=ExtraTimingOpt`,
 | `X16_CPU816=1` | +0.279 / +10.262 (65C816 on the falling edge: 31.25 ns paths) / - / +5.530 / +27.049 / +1.798 | +0.036 | 10,036 | 8,666 | 404 | 2907d258... |
 | `X16_CPU816=1 X16_TURBO=1` | +0.191 / +48.187 / +1.410 / +3.326 / +24.848 / +1.422 | +0.042 | 10,146 | 8,715 | 404 | 1771508e... |
 | `X16_CPU816=1 X16_TURBO=1 X16_TURBO_K=4` ("turbo64", both CPUs to 32 MHz) | +0.277 / +44.341 / +0.080 / +2.747 / +21.686 / +1.548 | +0.034 | 10,461 | 8,720 | 404 | 2fb66f46... |
-| the same options with the VERA back-to-back fix (doc/vera_port.md; not in tag `rig-2026-12-16`) | +0.295 / +45.831 / +0.483 (clkf to clk16 +0.020) / +3.261 / +22.912 / +1.718 | +0.039 | 10,373 | 8,730 | 404 | c44b3761... |
+| the same options with the VERA back-to-back fix (doc/vera_port.md; tag `rig-2026-12-25`) | +0.295 / +45.831 / +0.483 (clkf to clk16 +0.020) / +3.261 / +22.912 / +1.718 | +0.039 | 10,373 | 8,730 | 404 | c44b3761... |
 | `X16_TURBO=1 X16_TURBO_K=5` ("turbo80", 65C02 only, to 40 MHz) | +0.111 / +47.587 / +0.009 / +2.606 / +21.322 / +1.650 | +0.042 | 8,821 | 8,459 | 404 | 5c55d256... |
 
-The build with the back-to-back fix was loaded over JTAG only; its board tests, picture and sound included, are in
-doc/vera_port.md.
+Flash slot 1 on one board holds the build with the back-to-back fix since 2026-12-25 (RTL of commit bcb9964, configuration
+data md5 c44b3761c5b60dae2bf8f772572cef76, .bit file md5 0c89fe60fde6f195872cf97b5be87b7c); its board tests are in
+doc/vera_port.md.  Before it: the turbo64 build of tag `rig-2026-12-16` (2fb66f46...).
 
 turbo80: 1 of 5 placements met (Explore + ExtraTimingOpt; the others: clkf -0.005 to -0.442 ns); route_design
 reports "did not meet timing" before the post-route phys_opt closes it.  Both CPUs at 80 MHz: no placement of 5 met

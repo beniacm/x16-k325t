@@ -79,11 +79,11 @@ X16_TURBO_K=4`, at 8 / 16 / 24 / 32 MHz:
 
 Also with the fix: boot, `n816test.s`, the ROM's CPU report on both CPUs, DOS"$", a LOAD of 12,490 bytes compared with the
 file, a reset back to 8 MHz; the first 150 s of the Second Reality port load the same data at the same 10 s marks as the
-control.  These results were read from RAM.  The bitstream in flash slot 1 (tag `rig-2026-12-16`) does not contain the fix.
+control.  These results were read from RAM.
 
-Picture and sound (HDMI capture, 2026-12-25, same board and bitstreams, the flash slot 1 build as the reference):
+Picture and sound (HDMI capture, 2026-12-25, same board and bitstreams, tag `rig-2026-12-16` as the reference):
 
-| check | with the fix | flash slot 1 build |
+| check | with the fix (loaded over JTAG) | tag `rig-2026-12-16` from flash slot 1 |
 |---|---|---|
 | boot screen, 640x480 capture | 6 of 6 frames equal a reference frame | - (after a `PRINT` 749 pixels differ) |
 | `b2btest.s` on the screen, 65C816, 8 and 32 MHz | B2BTEST PASS | B2BTEST FAIL |
@@ -96,6 +96,12 @@ The demo's scenes were compared by eye, one frame at each change of its data off
 Sound inside the demo was not compared.  Its data offsets came in the same order at the same times on the
 65C816.  On the 65C02 the first comparison did not match, because the poll paused about 5 s for each frame; repeated
 with a poll every 0.3 s to +420 s, all 24 offsets held for 1 s or longer agree in order and within 0.22 s.
+
+Since 2026-12-25 flash slot 1 of this board holds the bitstream with the fix (tag `rig-2026-12-25`, configuration data md5
+c44b3761c5b60dae2bf8f772572cef76).  Started from flash: `b2btest.s` 1024 passes at 8 / 16 / 24 / 32 MHz on each CPU,
+0 errors and PASS on the screen; `n816test.s` and the ROM's CPU report on both CPUs; reset from 32 to 8 MHz; DOS"$"; the
+LOAD of 12,490 bytes without a difference; `PSGNOTE 0,$4A` 440.03 Hz, -18.2 dBFS.  There is no unfixed control for these
+runs: the older bitstream is no longer in flash.
 
 ### Simulation race R1 (upstream `composer.v` line 136)
 `display_active` is assigned with `=` inside a clocked block and read by the combinational
