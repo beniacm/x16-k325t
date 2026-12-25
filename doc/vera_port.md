@@ -79,8 +79,23 @@ X16_TURBO_K=4`, at 8 / 16 / 24 / 32 MHz:
 
 Also with the fix: boot, `n816test.s`, the ROM's CPU report on both CPUs, DOS"$", a LOAD of 12,490 bytes compared with the
 file, a reset back to 8 MHz; the first 150 s of the Second Reality port load the same data at the same 10 s marks as the
-control.  These results were read from RAM: picture and sound have not been checked with the fix.  The bitstream in flash
-slot 1 (tag `rig-2026-12-16`) does not contain it.
+control.  These results were read from RAM.  The bitstream in flash slot 1 (tag `rig-2026-12-16`) does not contain the fix.
+
+Picture and sound (HDMI capture, 2026-12-25, same board and bitstreams, the flash slot 1 build as the reference):
+
+| check | with the fix | flash slot 1 build |
+|---|---|---|
+| boot screen, 640x480 capture | 6 of 6 frames equal a reference frame | - (after a `PRINT` 749 pixels differ) |
+| `b2btest.s` on the screen, 65C816, 8 and 32 MHz | B2BTEST PASS | B2BTEST FAIL |
+| `PSGNOTE 0,$4A` | 440.04 Hz, -18.2 dBFS | 440.05 Hz, -18.2 dBFS |
+| `FMNOTE 0,$4A` | 439.88 Hz, -23.7 dBFS | 439.87 Hz, -23.6 dBFS |
+| Second Reality port, RUN to READY, 8 MHz | 65C02 817.0 s, 65C816 817.4 s; end screen as on 2026-12-16 | 65C02 817.3 s |
+
+The demo's scenes were compared by eye, one frame at each change of its data offset (55 pairs on the 65C02, 57 on the
+65C816): same scenes; the reference for both is the 65C02 run.
+Sound inside the demo was not compared.  Its data offsets came in the same order at the same times on the
+65C816.  On the 65C02 the first comparison did not match, because the poll paused about 5 s for each frame; repeated
+with a poll every 0.3 s to +420 s, all 24 offsets held for 1 s or longer agree in order and within 0.22 s.
 
 ### Simulation race R1 (upstream `composer.v` line 136)
 `display_active` is assigned with `=` inside a clocked block and read by the combinational

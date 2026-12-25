@@ -235,6 +235,9 @@ Builds (Vivado 2025.2.1, 4 threads, `X16_IMPL=explore X16_PLACE=ExtraTimingOpt`,
 | the same options with the VERA back-to-back fix (doc/vera_port.md; not in tag `rig-2026-12-16`) | +0.295 / +45.831 / +0.483 (clkf to clk16 +0.020) / +3.261 / +22.912 / +1.718 | +0.039 | 10,373 | 8,730 | 404 | c44b3761... |
 | `X16_TURBO=1 X16_TURBO_K=5` ("turbo80", 65C02 only, to 40 MHz) | +0.111 / +47.587 / +0.009 / +2.606 / +21.322 / +1.650 | +0.042 | 8,821 | 8,459 | 404 | 5c55d256... |
 
+The build with the back-to-back fix was loaded over JTAG only; its board tests, picture and sound included, are in
+doc/vera_port.md.
+
 turbo80: 1 of 5 placements met (Explore + ExtraTimingOpt; the others: clkf -0.005 to -0.442 ns); route_design
 reports "did not meet timing" before the post-route phys_opt closes it.  Both CPUs at 80 MHz: no placement of 5 met
 the clkf -> clk16 crossings (-0.033 to -0.842 ns; clkf -0.65 to -1.34 ns), so the 65C816 tops out at 32 MHz
